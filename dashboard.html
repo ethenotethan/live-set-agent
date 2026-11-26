@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Set Agent</title>
+<style>
+  :root { --bg:#12110f; --panel:#1b1a17; --line:#33302a; --ink:#efece4; --dim:#a39e92; --ember:#e8683f; --ok:#7fb685; --warn:#d9a441;
+          --mono: ui-monospace, "JetBrains Mono", Menlo, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system, "Geist", system-ui, sans-serif; }
+  header { display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; padding:12px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header span { color:var(--dim); font:12px var(--mono); }
+  main { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:14px; padding:14px 18px; }
+  @media (max-width: 1000px) { main { grid-template-columns: minmax(0,1fr); } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; }
+  h2 { font:11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 8px; font-weight:500; }
+  .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+  img#video { width:100%; display:block; border-radius:6px; background:#000; aspect-ratio:16/9; object-fit:contain; }
+  .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+  .stat strong { display:block; font-size:24px; font-weight:600; }
+  .stat span { color:var(--dim); font-size:12px; }
+  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; display:flex; margin-top:6px; }
+  .bar i { display:block; height:100%; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { text-align:left; color:var(--dim); font-weight:500; padding:4px 6px; border-bottom:1px solid var(--line); }
+  td { padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .scroll { overflow:auto; max-height:230px; }
+  .log { font:12px/1.5 var(--mono); max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-word; }
+  .log .reflect { color:var(--ok); } .log .suno { color:var(--ember); } .log .error { color:#ff7a6b; } .log .source { color:var(--warn); }
+  .log time { color:var(--dim); }
+  .pill { display:inline-block; font:11px var(--mono); padding:1px 7px; border:1px solid var(--line); border-radius:10px; color:var(--dim); margin:0 4px 4px 0; }
+  .pill.on { color:var(--ember); border-color:var(--ember); }
+  .suno { border-left:3px solid var(--ember); }
+  .suno h3 { margin:0 0 4px; font-size:16px; }
+  .suno p { margin:6px 0; }
+  .kv { font:12px var(--mono); color:var(--dim); }
+  .muted { color:var(--dim); }
+  button { font:13px inherit; font-weight:600; color:#12110f; background:var(--ember); border:0; border-radius:6px; padding:7px 14px; cursor:pointer; }
+  button.goal { background:transparent; color:var(--ink); border:1px solid var(--line); font-weight:500; margin:0 6px 6px 0; }
+  button.goal.on { background:var(--ember); color:#12110f; border-color:var(--ember); font-weight:600; }
+  input { font:13px inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 9px; }
+  button.big { font-size:16px; padding:11px 22px; }
+  button.big.on { background:transparent; color:var(--ember); border:1px solid var(--ember); }
+  button.small { font-size:12px; padding:3px 9px; }
+  button:disabled { background:var(--line); color:var(--dim); cursor:default; }
+  a { color:var(--ember); }
+  #songs div { margin-top:6px; }
+  pre.lyrics { font:12.5px/1.5 var(--mono); white-space:pre-wrap; margin:0; max-height:220px; overflow:auto; }
+  svg { width:100%; height:60px; display:block; }
+  .mix { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:14px; align-items:center; }
+  .deck { border:1px solid var(--line); border-radius:8px; padding:10px 12px; min-width:0; }
+  .deck.live { border-color:var(--ember); }
+  .deck h3 { margin:2px 0; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .deck label, .mid label { display:flex; align-items:center; gap:8px; margin-top:8px; }
+  .deck input[type=range] { flex:1; min-width:0; }
+  .mid { display:flex; flex-direction:column; align-items:center; gap:10px; }
+  input[type=range] { padding:0; accent-color:var(--ember); }
+  @media (max-width: 800px) { .mix { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Live Set Agent</h1>
+  <span id="source">starting…</span><span id="rate"></span><span id="reflecting"></span><span id="sunostatus"></span>
+</header>
+<main>
+  <section id="mixer" style="grid-column:1/-1">
+    <h2>Mixer</h2>
+    <div class="mix">
+      <div class="deck" id="deck-a">
+        <div class="kv">Deck A</div><h3 id="title-a">Empty</h3><div class="kv" id="info-a"></div>
+        <div class="bar"><i id="bar-a" style="background:var(--ember);width:0"></i></div>
+        <label class="kv">Tempo % <input type="range" id="tempo-a" min="-8" max="8" step="0.1" value="0"></label>
+        <label class="kv">Volume <input type="range" id="vol-a" min="0" max="1" step="0.01" value="1"></label>
+      </div>
+      <div class="mid">
+        <label class="kv">A <input type="range" id="cross" min="0" max="1" step="0.01" value="0" aria-label="Crossfader"> B</label>
+        <button id="setgo" class="big">Start the set</button>
+        <div id="setstatus" role="status" style="color:var(--ember);font-weight:600;text-align:center;max-width:260px"></div>
+        <div class="kv" style="text-align:center;max-width:230px">Makes, downloads and mixes in tracks by itself. Each one spends about 10 Suno credits and 1 download credit.</div>
+        <label><input type="checkbox" id="automix"> Auto-mix what is in the folder</label>
+        <div><button id="mixnext" class="goal" disabled>Mix in next</button> <button id="mixstop" class="goal">Stop sound</button></div>
+      </div>
+      <div class="deck" id="deck-b">
+        <div class="kv">Deck B</div><h3 id="title-b">Empty</h3><div class="kv" id="info-b"></div>
+        <div class="bar"><i id="bar-b" style="background:var(--ember);width:0"></i></div>
+        <label class="kv">Tempo % <input type="range" id="tempo-b" min="-8" max="8" step="0.1" value="0"></label>
+        <label class="kv">Volume <input type="range" id="vol-b" min="0" max="1" step="0.01" value="1"></label>
+      </div>
+    </div>
+    <p class="kv" id="mixnote" style="margin:8px 0"></p>
+    <div class="scroll" style="max-height:170px"><table><thead><tr><th>Track</th><th>Measured BPM</th><th>Asked</th><th>Key</th><th>Length</th><th></th></tr></thead><tbody id="tracklist"></tbody></table></div>
+  </section>
+  <div class="col">
+    <section><h2>Camera, with tracking drawn on</h2><img id="video" src="/video" alt="Live video with a box and skeleton drawn on each tracked person"></section>
+    <section>
+      <h2>This second</h2>
+      <div class="stats">
+        <div class="stat"><strong id="people">–</strong><span>people tracked</span></div>
+        <div class="stat"><strong id="motion">–</strong><span>motion, 0 to 1</span></div>
+        <div class="stat"><strong id="hands">–</strong><span>hands up</span></div>
+        <div class="stat"><strong id="group">–</strong><span>largest group</span></div>
+      </div>
+      <div class="bar" id="mix" title="dancing / moving / still"></div>
+      <div class="kv" id="mixtext" style="margin-top:4px"></div>
+      <h2 style="margin-top:12px">Motion (line) and people (dots), last 3 minutes</h2>
+      <svg id="chart" viewBox="0 0 600 60" preserveAspectRatio="none"></svg>
+    </section>
+    <section>
+      <h2>Each tracked person</h2>
+      <div class="scroll"><table><thead><tr><th>#</th><th>Activity</th><th>Motion</th><th>Hands</th><th>Near</th><th>Wearing</th><th>Holding</th><th>Doing</th></tr></thead><tbody id="tracks"></tbody></table></div>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">The first five columns update every second from the tracker. Wearing, holding and doing come from the last reflection and stay only while that person keeps the same number.</p>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <h2>Goal: where to take the room</h2>
+      <div id="goals">
+        <button class="goal" data-goal="">Follow the room</button>
+        <button class="goal" data-goal="dance">Make us dance</button>
+        <button class="goal" data-goal="sad">Make us sad</button>
+        <button class="goal" data-goal="happy">Make us happy</button>
+        <button class="goal" data-goal="horny">Make us horny</button>
+      </div>
+      <form id="goalform" style="display:flex;gap:6px;margin-top:8px">
+        <input id="goaltext" aria-label="Your own goal" placeholder="or type your own: make us …" maxlength="200" style="flex:1;min-width:0">
+        <button class="small">Set</button>
+      </form>
+      <p class="kv" id="goalnote" style="margin:8px 0 0"></p>
+    </section>
+    <section class="suno">
+      <h2>Next Suno request</h2>
+      <div id="suno"><p class="muted">Waiting for the first reflection.</p></div>
+      <p style="margin:10px 0 0"><button id="send" disabled>Send to Suno</button> <span class="kv" id="sendnote">Makes 2 songs for about 10 credits.</span></p>
+      <div id="songs"></div>
+    </section>
+    <section>
+      <h2>Latest reflection</h2>
+      <div id="reflection"><p class="muted">The agent looks at one frame and the recent log about every 45 seconds.</p></div>
+    </section>
+    <section><h2>Story of the session</h2><p id="story" style="margin:0"></p></section>
+    <section><h2>Running log</h2><div class="log" id="log"></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const colours = { dancing: "var(--ember)", moving: "var(--warn)", still: "#5d584e" };
+let lastLog = "", lastSongs = "";
+
+function draw(state) {
+  const st = state.status;
+  $("source").textContent = "Source: " + (st.source || "starting…");
+  $("rate").textContent = st.analysed_per_second ? st.analysed_per_second + " frames analysed per second" : "";
+  $("reflecting").textContent = st.reflecting ? "reflecting…" : "";
+  $("sunostatus").textContent = "Suno: " + (st.suno_sending ? "sending…" : st.suno);
+  $("send").disabled = st.suno_sending || !state.reflections.length;
+  $("send").textContent = st.suno_sending ? "Sending…" : "Send to Suno";
+  const songs = (state.songs || []).slice().reverse().map((m) => `<div><strong>${esc(m.title)}</strong> <span class="kv">${esc(m.at)}</span>` +
+    m.songs.map((song, i) => `<div><a href="${esc(song.url)}" target="_blank" rel="noopener">version ${i + 1}</a> ` +
+      (song.file ? `<span class="kv">saved: ${esc(song.file.split("/").pop())}</span>`
+        : song.downloading ? `<span class="kv">downloading…</span>`
+        : `<button class="small" data-id="${esc(song.id)}">Download</button> <span class="kv">1 download credit</span>`) + `</div>`).join("") + `</div>`).join("");
+  if (songs !== lastSongs) { $("songs").innerHTML = songs; lastSongs = songs; }
+
+  const s = state.second;
+  if (s) {
+    $("people").textContent = s.people;
+    $("motion").textContent = s.motion.toFixed(2);
+    $("hands").textContent = s.hands_up;
+    $("group").textContent = s.tracks.reduce((m, t) => Math.max(m, t.near.length + 1), 0) || "–";
+    const mix = { dancing: 0, moving: 0, still: 0 };
+    s.tracks.forEach((t) => mix[t.activity]++);
+    const total = s.tracks.length || 1;
+    $("mix").innerHTML = Object.entries(mix).map(([k, v]) => `<i style="width:${(v / total) * 100}%;background:${colours[k]}"></i>`).join("");
+    $("mixtext").textContent = Object.entries(mix).map(([k, v]) => `${k} ${v}`).join("  ·  ");
+    $("tracks").innerHTML = s.tracks.map((t) => `<tr><td>${t.id}</td><td>${t.activity}</td><td>${t.motion.toFixed(2)}</td><td>${t.hands_up ? "up" : ""}</td><td>${t.near.join(", ")}</td>
+      <td>${esc(t.tags?.wearing)}</td><td>${esc(t.tags?.holding)}</td><td>${esc(t.tags?.doing)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Nobody tracked this second.</td></tr>`;
+  }
+
+  const h = state.history;
+  if (h.length > 1) {
+    const maxPeople = Math.max(1, ...h.map((e) => e.people));
+    const x = (i) => (i / (h.length - 1)) * 600;
+    const line = h.map((e, i) => `${x(i).toFixed(1)},${(56 - e.motion * 52).toFixed(1)}`).join(" ");
+    const dots = h.map((e, i) => `<circle cx="${x(i).toFixed(1)}" cy="${(56 - (e.people / maxPeople) * 52).toFixed(1)}" r="1.2" fill="#a39e92"/>`).join("");
+    $("chart").innerHTML = dots + `<polyline points="${line}" fill="none" stroke="#e8683f" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  }
+
+  const r = state.reflections[state.reflections.length - 1];
+  const presets = [...document.querySelectorAll("button.goal")];
+  presets.forEach((b) => b.classList.toggle("on", b.dataset.goal === state.goal));
+  const custom = state.goal && !presets.some((b) => b.dataset.goal === state.goal);
+  const waiting = r && (r.goal || "") !== state.goal;
+  $("goalnote").textContent = (custom ? `Goal: ${state.goal}. ` : "") +
+    (waiting ? "Writing a track for the new goal…" : state.goal && r ? `Room is ${r.goal_progress || "unclear"} from the goal. ${r.move || ""}` : "");
+  if (r) {
+    const su = r.suno || {};
+    $("suno").innerHTML = `<h3>${esc(su.title)}</h3>
+      <div><span class="pill on">${esc(su.bpm)} BPM</span><span class="pill on">${esc(su.key)}</span><span class="pill">${su.instrumental ? "instrumental" : "with vocals"}</span></div>
+      <p><strong>Style:</strong> ${esc(su.style)}</p><p>${esc(su.description)}</p>
+      ${su.lyrics ? `<h2 style="margin-top:10px">Lyrics</h2><pre class="lyrics">${esc(su.lyrics)}</pre>` : ""}
+      <p class="kv">${esc(r.suno_status)} · written at ${esc(r.at)}</p>`;
+    $("reflection").innerHTML = `<p style="margin:0 0 6px">${esc(r.scene)}</p>
+      <div><span class="pill on">${esc(r.setting)}</span><span class="pill">${esc(r.place)}</span><span class="pill">${esc(r.mood)}</span><span class="pill on">energy ${esc(r.energy)}</span><span class="pill on">${esc(r.trend)}</span><span class="pill on">${esc(r.phase)}</span>${(r.themes || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div>
+      <p><strong>Dress:</strong> ${esc(r.dress)} &nbsp; <strong>Drinks:</strong> ${esc((r.drinks || []).join(", "))}</p>
+      <ul style="margin:4px 0;padding-left:18px">${(r.interactions || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      <p class="kv">at ${esc(r.at)} · took ${esc(r.took_s)} s · $${esc(r.cost_usd)}</p>`;
+  }
+  $("story").textContent = state.story;
+
+  const key = state.log.length ? state.log[state.log.length - 1].t + state.log[state.log.length - 1].text : "";
+  if (key !== lastLog) {
+    const box = $("log");
+    const pinned = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.innerHTML = state.log.map((l) => `<div class="${l.kind}"><time>${l.t}</time> ${esc(l.text)}</div>`).join("");
+    if (pinned) box.scrollTop = box.scrollHeight;
+    lastLog = key;
+  }
+}
+
+$("send").onclick = async () => {
+  $("send").disabled = true;
+  const answer = await (await fetch("/suno", { method: "POST" })).json().catch(() => ({ message: "The dashboard did not answer." }));
+  $("sendnote").textContent = answer.ok ? "Sent. Songs appear below in about a minute." : answer.message;
+};
+
+const setGoal = (value) => fetch("/goal?value=" + encodeURIComponent(value), { method: "POST" });
+$("goals").onclick = (event) => { if (event.target.dataset?.goal !== undefined) setGoal(event.target.dataset.goal); };
+$("goalform").onsubmit = (event) => { event.preventDefault(); const v = $("goaltext").value.trim(); if (v) { setGoal(v); $("goaltext").value = ""; } };
+
+$("songs").onclick = async (event) => {
+  const id = event.target.dataset?.id;
+  if (!id) return;
+  event.target.disabled = true;
+  const answer = await (await fetch("/download?id=" + encodeURIComponent(id), { method: "POST" })).json().catch(() => ({ message: "The dashboard did not answer." }));
+  if (!answer.ok) $("sendnote").textContent = answer.message;
+};
+
+async function tick() {
+  try { draw(await (await fetch("/state")).json()); } catch {}
+  setTimeout(tick, 1000);
+}
+tick();
+</script>
+<script src="/mixer.js"></script>
+</body>
+</html>

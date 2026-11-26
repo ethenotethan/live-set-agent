@@ -1,0 +1,13 @@
+# Environment and model weights (ultralytics downloads yolo11s-pose.pt on first run)
+.venv/
+__pycache__/
+*.pt
+
+# Everything a run produces: camera frames, per-second logs, reflections, Suno requests
+frames/
+timeline/
+requests/
+live.log
+
+# Test footage and recordings
+corpus/

@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Title: the document's name, 2–4 words. No explainer after a dash. -->
+<title>Live Set Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* ── App tokens (DESIGN.md / dashboard globals.css). Components use tokens only. ── */
+:root {
+  color-scheme: light;
+  --ember: #FF5230; --paper: #F4F3EC;
+  --bg: #F4F3EC; --surface: #FBFAF4; --surface-2: #EEEDE3; --surface-3: #E5E3D6; --surface-warm: #26231B;
+  --border-subtle: #E6E4D8; --border: #D8D5C6; --border-strong: #B3B0A0;
+  --text: #1C1A15; --text-2: #5A574C; --text-3: #807D6F;
+  --cta: #1C1A15; --cta-fg: #F7F6EF;
+  --success: #5C7A47; --failure: #B0402F; --abandoned: #8A6F3F; --pending: #6E6B60; --running: #E8431F;
+  --font-ui: "Phonic", "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
+  --code-fg: color-mix(in oklab, var(--paper) 92%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #161410; --surface: #201E18; --surface-2: #2A2720; --surface-3: #353129; --surface-warm: #121009;
+    --border-subtle: #2E2B23; --border: #3A362C; --border-strong: #5C5749;
+    --text: #EDEBE0; --text-2: #B8B4A5; --text-3: #8B8779;
+    --cta: #EDEBE0; --cta-fg: #1C1A15;
+    --success: #82986B; --failure: #C7584A; --abandoned: #9B8A5F; --pending: #797567; --running: #FF5230;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161410; --surface: #201E18; --surface-2: #2A2720; --surface-3: #353129; --surface-warm: #121009;
+  --border-subtle: #2E2B23; --border: #3A362C; --border-strong: #5C5749;
+  --text: #EDEBE0; --text-2: #B8B4A5; --text-3: #8B8779;
+  --cta: #EDEBE0; --cta-fg: #1C1A15;
+  --success: #82986B; --failure: #C7584A; --abandoned: #9B8A5F; --pending: #797567; --running: #FF5230;
+}
+/* Status tones (StatusPill): 12% fill, 30% line, text mixed toward ink. */
+:root {
+  --success-soft: color-mix(in oklab, var(--success) 12%, transparent); --success-line: color-mix(in oklab, var(--success) 30%, transparent); --success-fg: color-mix(in oklab, var(--success) 78%, var(--text));
+  --failure-soft: color-mix(in oklab, var(--failure) 12%, transparent); --failure-line: color-mix(in oklab, var(--failure) 30%, transparent); --failure-fg: color-mix(in oklab, var(--failure) 78%, var(--text));
+  --abandoned-soft: color-mix(in oklab, var(--abandoned) 12%, transparent); --abandoned-line: color-mix(in oklab, var(--abandoned) 30%, transparent); --abandoned-fg: color-mix(in oklab, var(--abandoned) 78%, var(--text));
+  --running-soft: color-mix(in oklab, var(--running) 12%, transparent); --running-line: color-mix(in oklab, var(--running) 30%, transparent); --running-fg: color-mix(in oklab, var(--running) 78%, var(--text));
+  --pending-soft: color-mix(in oklab, var(--pending) 12%, transparent); --pending-line: color-mix(in oklab, var(--pending) 30%, transparent); --pending-fg: color-mix(in oklab, var(--pending) 78%, var(--text));
+}
+
+/* ── Base ── */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body { margin: 0; color: var(--text); background: var(--bg); font: 15px/1.7 var(--font-ui); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--surface-3); }
+a { color: var(--text); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+p { margin: 0 0 14px; max-width: 75ch; }
+strong { font-weight: 600; }
+ul, ol { padding-left: 22px; }
+li { margin: 6px 0; }
+li::marker { color: var(--text-3); }
+h1, h2, h3, h4 { color: var(--text); font-weight: 500; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { display: flex; align-items: baseline; gap: 12px; margin: 64px 0 20px; padding-top: 24px; border-top: 1px solid var(--border); font-size: 26px; line-height: 1.2; letter-spacing: -0.015em; }
+h2 .num { color: var(--text-3); font: 500 15px/1.6 var(--font-mono); }
+h3 { margin: 36px 0 12px; font-size: 17px; line-height: 1.4; }
+h4 { margin: 0 0 8px; font-size: 15px; }
+code { padding: 1px 5px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font: .86em/1.5 var(--font-mono); overflow-wrap: anywhere; }
+pre { margin: 0; padding: 20px 22px; overflow-x: auto; border-radius: var(--r-md); background: var(--surface-warm); color: var(--code-fg); font: 400 12.5px/1.65 var(--font-mono); tab-size: 2; }
+pre code { padding: 0; background: transparent; color: inherit; font: inherit; overflow-wrap: normal; }
+.note { color: var(--text-2); font-size: 13px; }
+.kicker { color: var(--text-3); font: 500 12px/1.5 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link { position: fixed; top: -100px; left: 16px; z-index: 100; padding: 10px 16px; border-radius: var(--r-md); color: var(--cta-fg); background: var(--cta); }
+.skip-link:focus { top: 10px; }
+
+/* ── Layout: contents rail beside the document ── */
+.layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px; max-width: 1280px; margin: 0 auto; padding: 0 32px; }
+main { max-width: 900px; min-width: 0; padding: 0 0 96px; }
+nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 40px 0 32px; scrollbar-width: thin; }
+nav.toc details { margin: 0; border: 0; background: transparent; }
+nav.toc summary { padding: 0 0 12px; color: var(--text-3); font: 500 12px/1.4 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; list-style: none; pointer-events: none; }
+nav.toc summary::-webkit-details-marker { display: none; }
+nav.toc summary:hover { background: transparent; }
+nav.toc details[open] > summary { border-bottom: 0; }
+.toc-list, .toc-list ol { margin: 0; padding: 0; list-style: none; }
+.toc-list li { margin: 0; }
+.toc-list a { display: flex; gap: 8px; padding: 5px 10px; border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; line-height: 1.4; text-decoration: none; }
+.toc-list > li > a { color: var(--text); font-weight: 500; }
+.toc-list ol a { padding: 3px 10px 3px 30px; font-size: 12.5px; color: var(--text-3); }
+.toc-list a:hover { color: var(--text); background: var(--surface-2); }
+.toc-list a[aria-current] { color: var(--text); background: var(--surface-3); }
+.toc-num { flex: 0 0 12px; color: var(--text-3); font: 500 12px/1.45 var(--font-mono); }
+
+/* ── Hero: quiet; one-sentence promise ── */
+.hero { padding: 48px 0 32px; border-bottom: 1px solid var(--border); }
+.hero-meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--text-3); font: 500 12px/1.6 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+.hero-meta > :not(:last-child) { padding-right: 10px; border-right: 1px solid var(--border); }
+h1 { margin: 12px 0 8px; font-size: 40px; line-height: 1.1; letter-spacing: -0.02em; }
+.hero-subtitle { margin: 0 0 20px; color: var(--text-2); font-size: 20px; line-height: 1.3; }
+.hero-promise { margin: 0 0 8px; color: var(--text); font-size: 17px; font-weight: 500; }
+.hero-description { color: var(--text-2); }
+.button { display: inline-flex; align-items: center; min-height: 32px; padding: 6px 14px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); background: var(--surface); font: 500 13px/1.4 var(--font-ui); cursor: pointer; }
+.button:hover { border-color: var(--border-strong); background: var(--surface-2); }
+
+/* ── Reading guide: where to find what ── */
+.reading-guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 28px 0; border: 1px solid var(--border); border-radius: var(--r-lg); }
+.reading-guide > div { padding: 16px 18px; border-right: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.reading-guide > div:nth-child(3n) { border-right: 0; }
+.reading-guide > div:nth-last-child(-n+3) { border-bottom: 0; }
+.reading-guide strong { display: block; margin-bottom: 6px; }
+.reading-guide span { display: block; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+
+/* ── Evidence strip: the 3–4 numbers that matter ── */
+.evidence-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 20px 0 24px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.evidence-strip > div { padding: 18px; border-right: 1px solid var(--border-subtle); }
+.evidence-strip > div:last-child { border-right: 0; }
+.evidence-strip strong { display: block; margin: 10px 0; color: var(--text); font: 500 32px/1 var(--font-mono); letter-spacing: -0.02em; }
+.evidence-strip small { color: var(--text-3); font: 14px var(--font-mono); }
+.evidence-strip span { display: block; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+
+/* ── Status pills: honest state, sentence case ── */
+.badge { display: inline-block; padding: 1px 10px; border: 1px solid transparent; border-radius: var(--r-pill); font: 500 12px/1.6 var(--font-ui); white-space: nowrap; }
+.b-ok { color: var(--success-fg); background: var(--success-soft); border-color: var(--success-line); }
+.b-warn { color: var(--abandoned-fg); background: var(--abandoned-soft); border-color: var(--abandoned-line); }
+.b-run { color: var(--running-fg); background: var(--running-soft); border-color: var(--running-line); }
+.b-fail { color: var(--failure-fg); background: var(--failure-soft); border-color: var(--failure-line); }
+.b-done { color: var(--pending-fg); background: var(--pending-soft); border-color: var(--pending-line); }
+
+/* ── Gate / callout ── */
+.gate { margin: 24px 0; padding: 18px 20px; border: 1px solid var(--border); border-left: 3px solid var(--ember); border-radius: var(--r-md); background: var(--surface); }
+.gate p { margin: 6px 0 0; color: var(--text-2); font-size: 14px; }
+.callout { margin: 20px 0; padding: 14px 18px; border-left: 3px solid var(--border-strong); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--surface-2); color: var(--text-2); font-size: 14px; }
+
+/* ── Cards: only where they group real items ── */
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.card { min-width: 0; padding: 20px 22px; border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--surface); }
+.card h3 { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border-subtle); font-size: 16px; }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+
+/* ── Tables: a document's grid; header on --bg, no zebra ── */
+.table-wrap { margin: 18px 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.6; }
+th, td { padding: 13px 16px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; text-align: left; }
+th { background: var(--bg); color: var(--text-2); font: 600 13px/1.5 var(--font-ui); }
+td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+td:first-child { font-weight: 500; }
+tr:last-child td { border-bottom: 0; }
+table.wide { min-width: 760px; }
+
+/* ── Decision checklist ── */
+.decision { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 6px 14px; margin: 10px 0; padding: 18px 20px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--surface); }
+.decision input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--cta); cursor: pointer; }
+.decision .title { font-weight: 500; cursor: pointer; }
+.decision .text { grid-column: 2 / -1; font-size: 14px; color: var(--text-2); }
+.decision.is-reviewed { border-color: var(--border); background: var(--surface-2); }
+
+/* ── Guarantee register: promise → enforced → code → tested → status ── */
+.guarantee { margin: 16px 0; padding: 20px 22px; border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--surface); }
+.guarantee > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.guarantee > header h3 { margin: 0; font-size: 16px; }
+.g-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
+.g-grid p { margin: 0; font-size: 14px; color: var(--text-2); }
+.g-tested p { padding-left: 10px; border-left: 2px solid var(--success); }
+
+/* ── Disclosures: long code and reference material ── */
+details { margin: 16px 0 22px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+summary { padding: 14px 18px; cursor: pointer; font-size: 14px; font-weight: 500; }
+summary::marker { color: var(--text-3); }
+summary:hover { background: var(--surface-2); }
+summary .path { margin-left: 8px; color: var(--text-3); font: 400 12px var(--font-mono); }
+details[open] > summary { border-bottom: 1px solid var(--border-subtle); }
+details > pre { border-radius: 0 0 var(--r-lg) var(--r-lg); }
+
+/* ── Flow diagram: numbered steps in HTML/CSS ── */
+.flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 0; margin: 16px 0; list-style: none; }
+.flow li { position: relative; margin: 0; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--surface); }
+.flow li:not(:last-child)::after { content: "→"; position: absolute; top: 14px; right: -14px; color: var(--text-3); }
+.flow .step { display: inline-block; margin-bottom: 8px; padding: 2px 6px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font: 500 11px var(--font-mono); }
+.flow strong { display: block; font-size: 13px; }
+.flow span:last-child { display: block; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+
+/* ── Boundary / architecture box ── */
+.zone { margin: 12px 0; padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--r-lg); background: var(--surface-2); }
+.zone > .kicker { display: block; margin-bottom: 8px; }
+.zone .nodes { display: flex; flex-wrap: wrap; gap: 8px; }
+.zone .node { padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--surface); font-size: 13px; }
+.crossing { margin: 4px 0 4px 24px; padding-left: 12px; border-left: 1px solid var(--border-strong); color: var(--text-3); font: 12px var(--font-mono); }
+
+/* ── Figures: picture + caption + alt text ── */
+figure.shot { margin: 20px 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+figure.shot img { display: block; width: 100%; max-width: 100%; height: auto; background: var(--surface-2); }
+figure.shot figcaption { padding: 12px 16px; color: var(--text-2); font-size: 13px; }
+
+/* ── Glossary ── */
+.glossary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 12px 0; font-size: 14px; }
+.glossary dt { font-weight: 500; }
+.glossary dd { margin: 0; color: var(--text-2); }
+
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--text-3); font: 12px/1.8 var(--font-mono); }
+
+/* ── Narrow: contents fold into a disclosure above the document ── */
+@media (max-width: 1000px) {
+  .layout { display: block; padding: 0 20px; }
+  nav.toc { position: sticky; top: 0; z-index: 20; max-height: none; overflow: visible; margin: 0 -20px; padding: 0; border-bottom: 1px solid var(--border); background: var(--bg); }
+  nav.toc details { padding: 0 20px; }
+  nav.toc summary { display: flex; justify-content: space-between; padding: 12px 0; pointer-events: auto; cursor: pointer; }
+  nav.toc summary::after { content: "+"; color: var(--text-3); }
+  nav.toc details[open] summary::after { content: "−"; }
+  nav.toc .toc-list { max-height: 65vh; overflow-y: auto; padding-bottom: 12px; }
+  main { max-width: none; }
+  html { scroll-padding-top: 64px; }
+  .evidence-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .evidence-strip > div:nth-child(2) { border-right: 0; }
+  .evidence-strip > div:nth-child(-n+2) { border-bottom: 1px solid var(--border-subtle); }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flow li:nth-child(2)::after { content: none; }
+}
+@media (max-width: 700px) {
+  h1 { font-size: 32px; }
+  .hero-subtitle { font-size: 17px; }
+  h2 { margin-top: 48px; font-size: 22px; }
+  .reading-guide, .grid2, .g-grid { grid-template-columns: minmax(0, 1fr); }
+  .reading-guide > div { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .reading-guide > div:last-child { border-bottom: 0; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li:not(:last-child)::after { content: "↓"; top: auto; bottom: -18px; right: 50%; }
+  .decision { grid-template-columns: 18px minmax(0, 1fr); }
+  .decision .badge { grid-column: 2; justify-self: start; }
+  .glossary { grid-template-columns: minmax(0, 1fr); }
+  .glossary dd { margin-bottom: 8px; }
+}
+@media (max-width: 400px) {
+  .layout { padding: 0 16px; }
+  nav.toc { margin: 0 -16px; }
+  nav.toc details { padding: 0 16px; }
+  .evidence-strip { grid-template-columns: minmax(0, 1fr); }
+  .evidence-strip > div { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+}
+
+/* ── Print: always light paper, no contents rail, disclosures open ── */
+@media print {
+  :root:not(#_), :root[data-theme]:not(#_) {
+    color-scheme: light;
+    --bg: #FFFFFF; --surface: #FFFFFF; --surface-2: #F4F3EC; --surface-3: #EEEDE3; --surface-warm: #F4F3EC;
+    --border-subtle: #E6E4D8; --border: #D8D5C6; --border-strong: #B3B0A0;
+    --text: #1C1A15; --text-2: #5A574C; --text-3: #807D6F; --cta: #1C1A15; --cta-fg: #F7F6EF;
+    --code-fg: #1C1A15; --paper: #1C1A15;
+  }
+  @page { margin: 15mm 13mm; }
+  body { font-size: 10pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .layout { display: block; padding: 0; max-width: none; }
+  nav.toc, .skip-link, .print-button { display: none; }
+  main { max-width: none; padding: 0; }
+  pre { white-space: pre-wrap; border: 1px solid var(--border); }
+  h2, h3 { break-after: avoid; }
+  .card, .decision, .guarantee, figure, tr { break-inside: avoid; }
+  .table-wrap { overflow: visible; }
+  table.wide { min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="layout">
+
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol class="toc-list">
+      <li><a href="#overview"><span class="toc-num">1</span>What you get, and where it stands</a>
+        <ol><li><a href="#where-we-are">Where we are</a></li></ol>
+      </li>
+      <li><a href="#how"><span class="toc-num">2</span>How the room becomes a track</a>
+        <ol>
+          <li><a href="#wiring">What plugs into what</a></li>
+          <li><a href="#the-flow">From camera to deck</a></li>
+          <li><a href="#timeline">What the agent writes down</a></li>
+          <li><a href="#try-it">Try it: room to prompt</a></li>
+        </ol>
+      </li>
+      <li><a href="#people"><span class="toc-num">3</span>How we treat the people on camera</a></li>
+      <li><a href="#build"><span class="toc-num">4</span>What gets built, in order</a></li>
+      <li><a href="#decisions"><span class="toc-num">5</span>Decisions we need from you</a></li>
+      <li><a href="#risks"><span class="toc-num">6</span>What could go wrong</a></li>
+      <li><a href="#terms"><span class="toc-num">7</span>Terms used here</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main id="main">
+
+<header class="hero">
+  <div class="hero-meta"><span>Plan</span><span>Not built yet</span><time datetime="2026-11-26">26 November 2026</time></div>
+  <h1>Live Set Agent</h1>
+  <p class="hero-subtitle">A camera watches the room while you DJ, and an agent keeps fresh, room-matched EDM tracks waiting in your track list.</p>
+  <p class="hero-promise">The agent reads the room over time and puts the next few tracks in your folder; you choose what to play and you do the mixing.</p>
+  <p class="hero-description">Everything runs on your laptop next to your DJ software. The first version watches, remembers and writes tracks to a folder. It never touches the decks, and it never identifies anyone.</p>
+  <button class="button print-button" type="button" hidden>Print / save PDF</button>
+</header>
+
+<div class="reading-guide" aria-label="How to read this document">
+  <div><strong>Direction</strong><span>What you get and what is unproven, in <a href="#overview">section 1</a>.</span></div>
+  <div><strong>How it works</strong><span>Wiring, the two loops and the track folder, in <a href="#how">section 2</a>.</span></div>
+  <div><strong>People on camera</strong><span>What is recorded and what is not, in <a href="#people">section 3</a>.</span></div>
+  <div><strong>Build order</strong><span>Five steps, each usable on its own, in <a href="#build">section 4</a>.</span></div>
+  <div><strong>Your decisions</strong><span>Four things only you can answer, in <a href="#decisions">section 5</a>.</span></div>
+  <div><strong>Risks</strong><span>What breaks at a venue and the answer to each, in <a href="#risks">section 6</a>.</span></div>
+</div>
+
+<section aria-labelledby="overview">
+<h2 id="overview"><span class="num">1</span>What you get, and where it stands</h2>
+<p>While you play, new tracks appear in a folder your DJ software shows. Each one was written for what the room has been doing for the last several minutes: how many people there are, how they move, how they group up, what they wear and drink. You scroll to a track with the Mixtrack's browse knob and load it like any other.</p>
+<p>It is not instant. Suno takes roughly 30 seconds to a couple of minutes to make a track, so the agent prepares what you will play a few minutes from now. That estimate has not been measured for this setup.</p>
+
+<h3 id="where-we-are">Where we are</h3>
+<div class="table-wrap" role="region" tabindex="0" aria-label="Status by part">
+<table class="wide">
+  <thead><tr><th>Part</th><th>Status</th><th>What it does</th><th>Still open</th></tr></thead>
+  <tbody>
+    <tr><td>Camera input</td><td><span class="badge b-warn">Planned</span></td><td>Reads frames from the DJI camera as a webcam.</td><td>Depends on which DJI model you have.</td></tr>
+    <tr><td>Fast loop</td><td><span class="badge b-warn">Planned</span></td><td>Tracks people and logs movement about once a second, on the laptop.</td><td>Not tested alongside DJ software yet.</td></tr>
+    <tr><td>Appearance tags</td><td><span class="badge b-warn">Planned</span></td><td>A vision model describes clothing, drinks and activity every 20–30 s.</td><td>How much detail a wide shot can resolve.</td></tr>
+    <tr><td>Slow loop</td><td><span class="badge b-warn">Planned</span></td><td>Reflects on the last minute or two and updates the story of the night.</td><td>Whether the reflections read as true.</td></tr>
+    <tr><td>Track generation</td><td><span class="badge b-warn">Planned, 1 open</span></td><td>Sends the reflection to Suno through its official MCP connector and saves the result.</td><td>Whether the connector hands back the audio file has not been tested.</td></tr>
+    <tr><td>Track folder</td><td><span class="badge b-warn">Planned</span></td><td>Tagged files appear in your DJ software's browser.</td><td>Depends on which DJ software you run.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<aside class="gate"><span class="kicker">Before the music step is built</span><p><strong>The agent must be able to get the finished audio file onto your laptop.</strong> Suno offers an official connector that lets an agent create songs on your account, and its page says songs are saved to your Suno library. It does not say the file comes back to the agent. Connecting it once and listing its tools settles this.</p></aside>
+</section>
+
+<section aria-labelledby="how">
+<h2 id="how"><span class="num">2</span>How the room becomes a track</h2>
+
+<h3 id="wiring">What plugs into what</h3>
+<p>The camera and the controller never talk to each other. Both plug into the laptop, and one folder on its disk is the only link between the agent and your DJ software.</p>
+<div class="zone"><span class="kicker">Plugged in by USB</span><div class="nodes"><span class="node">DJI camera</span><span class="node">Numark Mixtrack Pro</span></div></div>
+<div class="crossing">video frames in · knob and platter moves in · audio out</div>
+<div class="zone"><span class="kicker">Your laptop</span><div class="nodes"><span class="node">Agent</span><span class="node">Timeline</span><span class="node">Track folder</span><span class="node">DJ software</span></div></div>
+<div class="crossing">frames and prompts out · tags and audio back, over the internet</div>
+<div class="zone"><span class="kicker">Online services</span><div class="nodes"><span class="node">Vision model</span><span class="node">Suno</span></div></div>
+
+<h3 id="the-flow">From camera to deck</h3>
+<ol class="flow" aria-label="Steps">
+  <li><span class="step">01</span><strong>Watch</strong><span>Track people and movement, every second.</span></li>
+  <li><span class="step">02</span><strong>Describe</strong><span>Tag clothing, drinks and activity, every 20–30 s.</span></li>
+  <li><span class="step">03</span><strong>Reflect</strong><span>Find themes in the last minute or two.</span></li>
+  <li><span class="step">04</span><strong>Compose</strong><span>Write a Suno request for where the room is heading.</span></li>
+  <li><span class="step">05</span><strong>Deliver</strong><span>Save the track, tagged, to the folder.</span></li>
+  <li><span class="step">06</span><strong>You mix</strong><span>Browse, load and play it yourself.</span></li>
+</ol>
+
+<div class="grid2">
+  <div class="card"><h3>Fast loop: what is happening</h3><ul>
+    <li>Runs on the laptop about once a second, with no model calls.</li>
+    <li>Counts people, follows each as an anonymous number, and measures how much they move.</li>
+    <li>Notes who is standing near whom, and a coarse activity: dancing, standing, walking, at the bar.</li>
+    <li>Every 20–30 seconds, sends one wide frame and a few cropped people to a vision model for clothing, drinks and what they are doing.</li>
+  </ul></div>
+  <div class="card"><h3>Slow loop: what it means</h3><ul>
+    <li>Runs every one to two minutes.</li>
+    <li>Reads the recent timeline and a handful of frames, and writes a short reflection: themes, groups, interactions, where the energy is going.</li>
+    <li>Updates a running story of the night, so it knows a build has lasted ten minutes, not just what this frame shows.</li>
+    <li>Decides whether the folder needs another track, and what kind.</li>
+  </ul></div>
+</div>
+
+<h3 id="timeline">What the agent writes down</h3>
+<p>The reflection can only find themes in what the fast loop logged, so this record is the main design choice. The shape below is the starting proposal, not existing code.</p>
+<details>
+  <summary>One timeline entry and one reflection <span class="path">proposed shape</span></summary>
+<pre><code>// timeline entry, about once a second
+{ "t": "22:14:07", "people": 23, "motion": 0.62,
+  "tracks": [
+    { "id": 3, "zone": "floor", "activity": "dancing", "near": [7, 12] },
+    { "id": 9, "zone": "bar",   "activity": "standing", "near": [4] }
+  ] }
+
+// appearance tags, every 20–30 s
+{ "t": "22:14:20", "id": 3, "wearing": "black tee, silver chain",
+  "holding": "beer", "doing": "dancing in a group of three" }
+
+// reflection, every 1–2 min
+{ "t": "22:15:30", "energy": "rising", "phase": "build",
+  "themes": ["tight floor cluster", "bar thinning out", "casual, beers"],
+  "next_track": "driving tech house, more percussion, no long breakdown" }</code></pre>
+</details>
+
+<h3 id="try-it">Try it: room to prompt</h3>
+<p>Move the sliders to see the kind of request the agent would send. This is an illustration of the mapping; the real agent writes its request from the reflection, not from two numbers.</p>
+<div class="card" id="demo">
+  <p><label for="energy"><strong>Movement in the room</strong> <span class="path" id="energy-val"></span></label><br>
+  <input type="range" id="energy" min="0" max="100" value="55" style="width:100%"></p>
+  <p><label for="crowd"><strong>How full the floor is</strong> <span class="path" id="crowd-val"></span></label><br>
+  <input type="range" id="crowd" min="0" max="100" value="60" style="width:100%"></p>
+  <p><label for="trend"><strong>Over the last ten minutes</strong></label><br>
+  <select id="trend"><option value="rising">Energy rising</option><option value="steady">Holding steady</option><option value="falling">Energy falling</option></select></p>
+  <pre><code id="prompt-out"></code></pre>
+</div>
+
+<h3>How a track reaches your deck</h3>
+<ul>
+  <li>The agent downloads the finished audio and measures its real tempo and key. Suno treats a tempo or key in the request as a suggestion, so the measured values are the ones that count.</li>
+  <li>It saves the file with those in the name, such as <code>128bpm_Am_driving-tech-house.mp3</code>.</li>
+  <li>It keeps three to five unplayed tracks in the folder and moves older ones out, so the list stays short enough to scan mid-set.</li>
+  <li>You beatmatch and mix as usual. The agent has no connection to the controller.</li>
+</ul>
+</section>
+
+<section aria-labelledby="people">
+<h2 id="people"><span class="num">3</span>How we treat the people on camera</h2>
+<p>The agent describes a crowd; it does not identify individuals. These are design rules for the build. None is enforced yet, because nothing is built.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="Rules for people on camera">
+<table class="wide">
+  <thead><tr><th>Rule</th><th>How the build keeps it</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Nobody is identified.</td><td>People are numbers ("person 3") that reset each session. No face recognition, no names.</td><td><span class="badge b-warn">Planned</span></td></tr>
+    <tr><td>Video is not kept.</td><td>Frames are used and dropped. Only the text timeline and reflections are saved.</td><td><span class="badge b-warn">Planned</span></td></tr>
+    <tr><td>Descriptions stay about the scene.</td><td>The vision model is asked for clothing, drinks and activity only, not age, ethnicity, attractiveness or anything about a person's body.</td><td><span class="badge b-warn">Planned</span></td></tr>
+    <tr><td>People know a camera is running.</td><td>A visible sign at the venue. Frames do leave the laptop for the vision model, so the sign should say the camera feeds an AI system.</td><td><span class="badge b-warn">Your call</span></td></tr>
+  </tbody>
+</table>
+</div>
+<p class="callout">Rules on filming people differ by country and venue. For a private party a sign is likely enough; for a public or ticketed event, ask the venue what they require before the night.</p>
+</section>
+
+<section aria-labelledby="build">
+<h2 id="build"><span class="num">4</span>What gets built, in order</h2>
+<p>Each step is usable on its own, and each one answers a question the next depends on. No dates are attached; nothing here is scheduled.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="Build order">
+<table class="wide">
+  <thead><tr><th>Step</th><th>What you can do after it</th><th>The question it answers</th></tr></thead>
+  <tbody>
+    <tr><td>1. Watch and log</td><td>Point the camera at a room, or play a recording of a past set, and get a timeline file.</td><td>Does tracking hold up in club lighting?</td></tr>
+    <tr><td>2. Describe</td><td>See clothing, drink and activity tags appear on the timeline.</td><td>Can the camera resolve that detail from where it is mounted?</td></tr>
+    <tr><td>3. Reflect</td><td>Read a running commentary on the room, updated every minute or two.</td><td>Do the reflections match what you saw?</td></tr>
+    <tr><td>4. Generate</td><td>Get real tracks from Suno, tagged with measured tempo and key.</td><td>How long does a track take, and does it sound right?</td></tr>
+    <tr><td>5. Play with it</td><td>Run it for an hour next to your DJ software and the Mixtrack.</td><td>Does the laptop cope without audio glitches?</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Steps 1 to 3 need no Suno access, so they can start now and be judged on a recording before any music is involved.</p>
+</section>
+
+<section aria-labelledby="decisions">
+<h2 id="decisions"><span class="num">5</span>Decisions we need from you</h2>
+<p class="note" id="review-help">Ticks are saved only in this browser. They mark what you have read; they do not approve anything.</p>
+<div class="decision" data-key="d1">
+  <input type="checkbox" id="d1" aria-describedby="review-help">
+  <label class="title" for="d1">1. How do we reach Suno?</label>
+  <span class="badge b-warn">Open</span>
+  <div class="text">Recommend: <strong>Suno's official MCP connector, at <code>https://api.suno.com/mcp</code>.</strong> It is built for AI agents, works on every Suno plan including Free, signs in with your Suno account (no key), and spends your plan's credits. Checked on 26 November 2026 against Suno's MCP page, help article, pricing and terms. Suno sells no separate API on any plan, and its terms forbid scraping and getting output by any route Suno does not provide, which rules out unofficial wrappers. Two things Suno's pages do not say: whether the connector returns the audio file, and whether an agent may run it unattended in a loop.</div>
+</div>
+<div class="decision" data-key="d2">
+  <input type="checkbox" id="d2" aria-describedby="review-help">
+  <label class="title" for="d2">2. Which DJI camera is it?</label>
+  <span class="badge b-warn">Open</span>
+  <div class="text">Recommend: <strong>an Osmo Action or Osmo Pocket in USB webcam mode.</strong> They appear as a normal webcam. A drone or a gimbal needs a capture card or a video stream, which adds a part that can fail.</div>
+</div>
+<div class="decision" data-key="d3">
+  <input type="checkbox" id="d3" aria-describedby="review-help">
+  <label class="title" for="d3">3. Which DJ software runs the Mixtrack?</label>
+  <span class="badge b-warn">Open</span>
+  <div class="text">Recommend: <strong>one that shows a normal folder live, such as VirtualDJ.</strong> Serato wants files added to its library first; whether it picks up new files by itself has not been checked.</div>
+</div>
+<div class="decision" data-key="d4">
+  <input type="checkbox" id="d4" aria-describedby="review-help">
+  <label class="title" for="d4">4. Suno, or a generator that responds instantly?</label>
+  <span class="badge b-warn">Open</span>
+  <div class="text">Recommend: <strong>Suno, as you asked.</strong> It makes complete, mixable tracks, and a delay of a minute or two matches the pace of the reflections. A real-time music model would react faster but produces a continuous stream, not finished songs.</div>
+</div>
+</section>
+
+<section aria-labelledby="risks">
+<h2 id="risks"><span class="num">6</span>What could go wrong</h2>
+<div class="table-wrap" role="region" tabindex="0" aria-label="Risks">
+<table>
+  <thead><tr><th>Risk</th><th>Our answer</th></tr></thead>
+  <tbody>
+    <tr><td>The venue internet drops.</td><td>You keep playing from tracks already in the folder; only new ones stop. Bring a phone hotspot as backup.</td></tr>
+    <tr><td>A generated track is bad.</td><td>You are the filter: nothing plays unless you load it. Keep your normal library open beside the folder.</td></tr>
+    <tr><td>The Suno connector does not hand back the audio file.</td><td>Not tested yet. If it only saves to your Suno library, the file has to be fetched through a download route Suno provides, or the music step needs another generator.</td></tr>
+    <tr><td>Suno objects to an agent generating in a loop.</td><td>Suno's pages do not address unattended use. Keep the pace modest, a track every few minutes, and ask Suno support before relying on it for a paid event.</td></tr>
+    <tr><td>Tracks arrive too slowly to matter.</td><td>The agent keeps several queued ahead. Generation time is measured in build step 4 before any live use.</td></tr>
+    <tr><td>Tempo or key is off from what was asked.</td><td>Every file is measured after download and labelled with the real values.</td></tr>
+    <tr><td>Dark rooms and strobes break tracking.</td><td>Tested on a recording of a real set in step 1. Still open: it may need the camera's low-light mode or a different mounting spot.</td></tr>
+    <tr><td>The camera is too wide to see drinks and clothing.</td><td>Mount it high and close to the main group. Tags from far away will be vague, and the agent should say "unclear" instead of guessing.</td></tr>
+    <tr><td>The agent slows the laptop and audio glitches.</td><td>Tracking is light, but this is untested. Step 5 is an hour-long run before a real set.</td></tr>
+    <tr><td>Costs run up over a long night.</td><td>Vision calls every 20–30 s and a track every few minutes add up. Not estimated yet; the agent should have a spending cap per session.</td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<section aria-labelledby="terms">
+<h2 id="terms"><span class="num">7</span>Terms used here</h2>
+<dl class="glossary">
+  <dt>Agent</dt><dd>A program that calls AI models in a loop, decides what to do next from the results, and acts without being asked each time.</dd>
+  <dt>Fast loop</dt><dd>The part that watches the camera about once a second and logs what it sees.</dd>
+  <dt>Slow loop</dt><dd>The part that reads the log every minute or two and works out what it means.</dd>
+  <dt>Timeline</dt><dd>The running text log of what the camera saw. It is the agent's memory of the night.</dd>
+  <dt>Reflection</dt><dd>A short written summary of a stretch of the timeline: themes, groups, direction of energy.</dd>
+  <dt>MCP connector</dt><dd>A standard way to give an AI agent access to a service. Suno runs one, so an agent can create songs on your account.</dd>
+  <dt>Vision model</dt><dd>An AI model that takes an image and answers questions about it in words.</dd>
+  <dt>Track (of a person)</dt><dd>Following one person from frame to frame under an anonymous number.</dd>
+  <dt>BPM and key</dt><dd>Tempo in beats per minute and the musical key. DJs match both between tracks so a mix sounds smooth.</dd>
+  <dt>Controller</dt><dd>The Mixtrack: knobs, faders and platters that steer the DJ software. It stores no music.</dd>
+  <dt>Webcam mode</dt><dd>A setting that makes a camera appear to the laptop as an ordinary webcam over USB.</dd>
+</dl>
+</section>
+
+<footer>Live Set Agent · Plan, not built yet · <a href="#main">Back to top</a></footer>
+</main>
+</div>
+
+<script>
+(() => {
+  // Room-to-prompt illustration.
+  const energy = document.getElementById("energy"), crowd = document.getElementById("crowd"), trend = document.getElementById("trend");
+  const out = document.getElementById("prompt-out");
+  if (!energy || !crowd || !trend || !out) return;
+  const render = () => {
+    const e = Number(energy.value), c = Number(crowd.value), t = trend.value;
+    document.getElementById("energy-val").textContent = e < 30 ? "mostly still" : e < 65 ? "swaying, some dancing" : "most people dancing";
+    document.getElementById("crowd-val").textContent = c < 30 ? "a few people" : c < 65 ? "half full" : "packed";
+    const bpm = Math.round(110 + e * 0.32 + (t === "rising" ? 3 : t === "falling" ? -3 : 0));
+    const style = e < 30 ? "deep house, warm pads, soft kick" : e < 65 ? "melodic house, rolling bassline, bright plucks" : "peak-time tech house, punchy kick, driving percussion";
+    const shape = t === "rising" ? "long build into a drop around the two-minute mark" : t === "falling" ? "ease off gradually, longer breakdown, lighter drums" : "steady groove, short breakdown, no big drop";
+    const space = c < 30 ? "sparse and roomy, leave space in the mix" : c < 65 ? "full but not dense" : "dense and loud, big low end";
+    out.textContent = `Instrumental EDM, about ${bpm} BPM.\nStyle: ${style}.\nShape: ${shape}.\nFeel: ${space}.\nClean 16-bar intro and outro for mixing.`;
+  };
+  [energy, crowd, trend].forEach((el) => el.addEventListener("input", render));
+  render();
+})();
+</script>
+<script>
+(() => {
+  // Decision ticks: per-viewer convenience only; the page works without storage.
+  let reviewed = {};
+  try { reviewed = JSON.parse(localStorage.getItem("doc-review") || "{}") || {}; } catch {}
+  document.querySelectorAll(".decision[data-key]").forEach((d) => {
+    const box = d.querySelector("input");
+    box.checked = reviewed[d.dataset.key] === true;
+    d.classList.toggle("is-reviewed", box.checked);
+    box.addEventListener("change", () => {
+      reviewed[d.dataset.key] = box.checked;
+      d.classList.toggle("is-reviewed", box.checked);
+      try { localStorage.setItem("doc-review", JSON.stringify(reviewed)); } catch {}
+    });
+  });
+  // Print: show the button, open every disclosure while printing.
+  const printButton = document.querySelector(".print-button");
+  if (printButton) { printButton.hidden = false; printButton.addEventListener("click", () => window.print()); }
+  let opened = [];
+  addEventListener("beforeprint", () => { opened = [...document.querySelectorAll("main details:not([open])")]; opened.forEach((x) => (x.open = true)); });
+  addEventListener("afterprint", () => { opened.forEach((x) => (x.open = false)); opened = []; });
+  // Contents: open on wide screens, folded on narrow; highlight the section in view.
+  const links = [...document.querySelectorAll("nav.toc a")];
+  const rail = document.querySelector("nav.toc details");
+  const narrow = matchMedia("(max-width: 1000px)");
+  const fit = () => { if (rail) rail.open = !narrow.matches; };
+  fit(); narrow.addEventListener("change", fit);
+  links.forEach((a) => a.addEventListener("click", () => { if (narrow.matches && rail) rail.open = false; }));
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      links.forEach((a) => a.hash === "#" + e.target.id ? a.setAttribute("aria-current", "location") : a.removeAttribute("aria-current"));
+    }), { rootMargin: "-12% 0px -65% 0px" });
+    links.map((a) => document.getElementById(a.hash.slice(1))).filter(Boolean).forEach((h) => io.observe(h));
+  }
+})();
+</script>
+</body>
+</html>
