@@ -40,6 +40,11 @@ type Config struct {
 	MusicProvider     string // "lyria", "suno-cli", "none" or "auto"
 	GenerateLimit     int    // most tracks one set may have generated
 	GeminiAPIKey      string
+
+	StripeSecretKey     string // all three Stripe values together turn billing on
+	StripeWebhookSecret string
+	StripePriceID       string
+	StripeTrialDays     int
 }
 
 func env(key, fallback string) string {
@@ -64,28 +69,32 @@ func envFloat(key string) float64 {
 func Load() (Config, error) {
 	port := env("PORT", "8770")
 	c := Config{
-		Addr:               env("ADDR", "127.0.0.1:"+port),
-		PublicURL:          strings.TrimRight(env("PUBLIC_URL", "http://127.0.0.1:"+port), "/"),
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
-		DataDir:            env("DATA_DIR", "data"),
-		StaticDir:          env("STATIC_DIR", "../frontend/dist"),
-		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
-		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		Inference:          env("INFERENCE", "auto"),
-		InferenceBaseURL:   os.Getenv("INFERENCE_BASE_URL"),
-		InferenceAPIKey:    os.Getenv("INFERENCE_API_KEY"),
-		InferenceModel:     os.Getenv("INFERENCE_MODEL"),
-		InferencePriceIn:   envFloat("INFERENCE_PRICE_IN"),
-		InferencePriceOut:  envFloat("INFERENCE_PRICE_OUT"),
-		ReflectLimit:       envInt("REFLECT_LIMIT", 80),
-		MusicProvider:      env("MUSIC_PROVIDER", "auto"),
-		GenerateLimit:      envInt("GENERATE_LIMIT", 15),
-		GeminiAPIKey:       os.Getenv("GEMINI_API_KEY"),
-		S3Endpoint:         os.Getenv("S3_ENDPOINT"),
-		S3Bucket:           os.Getenv("S3_BUCKET"),
-		S3AccessKey:        os.Getenv("S3_ACCESS_KEY_ID"),
-		S3SecretKey:        os.Getenv("S3_SECRET_ACCESS_KEY"),
-		S3Region:           os.Getenv("S3_REGION"),
+		Addr:                env("ADDR", "127.0.0.1:"+port),
+		PublicURL:           strings.TrimRight(env("PUBLIC_URL", "http://127.0.0.1:"+port), "/"),
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+		DataDir:             env("DATA_DIR", "data"),
+		StaticDir:           env("STATIC_DIR", "../frontend/dist"),
+		GoogleClientID:      os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:  os.Getenv("GOOGLE_CLIENT_SECRET"),
+		Inference:           env("INFERENCE", "auto"),
+		InferenceBaseURL:    os.Getenv("INFERENCE_BASE_URL"),
+		InferenceAPIKey:     os.Getenv("INFERENCE_API_KEY"),
+		InferenceModel:      os.Getenv("INFERENCE_MODEL"),
+		InferencePriceIn:    envFloat("INFERENCE_PRICE_IN"),
+		InferencePriceOut:   envFloat("INFERENCE_PRICE_OUT"),
+		ReflectLimit:        envInt("REFLECT_LIMIT", 80),
+		MusicProvider:       env("MUSIC_PROVIDER", "auto"),
+		GenerateLimit:       envInt("GENERATE_LIMIT", 15),
+		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
+		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
+		S3Bucket:            os.Getenv("S3_BUCKET"),
+		S3AccessKey:         os.Getenv("S3_ACCESS_KEY_ID"),
+		S3SecretKey:         os.Getenv("S3_SECRET_ACCESS_KEY"),
+		S3Region:            os.Getenv("S3_REGION"),
+		StripeSecretKey:     os.Getenv("STRIPE_SECRET_KEY"),
+		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		StripePriceID:       os.Getenv("STRIPE_PRICE_ID"),
+		StripeTrialDays:     envInt("STRIPE_TRIAL_DAYS", 0),
 	}
 	c.TracksDir = env("TRACKS_DIR", filepath.Join(c.DataDir, "tracks"))
 	google := c.GoogleClientID != "" && c.GoogleClientSecret != ""

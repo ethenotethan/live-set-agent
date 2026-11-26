@@ -151,6 +151,9 @@ func (s *Server) startSet(w http.ResponseWriter, r *http.Request) {
 	}
 	var started set
 	err = s.DB.WithUser(ctx, auth.UserID(ctx), func(tx pgx.Tx) error {
+		if err := s.subscribed(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `update sets set status = 'stopped', ended_at = now() where status = 'running'`); err != nil {
 			return err
 		}
@@ -161,6 +164,10 @@ func (s *Server) startSet(w http.ResponseWriter, r *http.Request) {
 		started, err = s.loadSet(ctx, tx, `id = $1::uuid`, id)
 		return err
 	})
+	if errors.Is(err, errNotSubscribed) {
+		needsSubscription(w)
+		return
+	}
 	if err != nil {
 		broken(w, r, err)
 		return
@@ -251,6 +258,9 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 	snapshot := reflect.Snapshot{Frame: frame, Digest: clip(body.Digest, 6000), People: clip(body.People, 2000),
 		Window: body.Window, Instrumental: body.Instrumental}
 	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		if err := s.subscribed(ctx, tx); err != nil { // a subscription that lapsed mid-set stops the paid work
+			return err
+		}
 		current, err := s.loadSet(ctx, tx, `id = $1::uuid and status = 'running'`, setID)
 		if err != nil {
 			return err
@@ -267,6 +277,9 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	switch {
+	case errors.Is(err, errNotSubscribed):
+		needsSubscription(w)
+		return
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "That set is not running.")
 		return

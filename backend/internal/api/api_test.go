@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
+	"github.com/ethenotethan/live-set-agent/backend/internal/billing"
 	"github.com/ethenotethan/live-set-agent/backend/internal/blob"
 	"github.com/ethenotethan/live-set-agent/backend/internal/config"
 	"github.com/ethenotethan/live-set-agent/backend/internal/db"
@@ -79,7 +80,7 @@ type harness struct {
 	music  *fakeProvider
 }
 
-func start(t *testing.T) *harness {
+func start(t *testing.T, payments *billing.Client) *harness {
 	url, stop, err := db.StartEmbedded(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +104,7 @@ func start(t *testing.T) *harness {
 	cfg := config.Config{PublicURL: "http://test", DevLogin: true, ReflectLimit: 3, GenerateLimit: 1, StaticDir: t.TempDir()}
 	h := &harness{t: t, db: database, engine: &fakeEngine{}, music: &fakeProvider{}}
 	h.server = httptest.NewServer((&Server{Cfg: cfg, DB: database, Box: box, Auth: auth.New(cfg, database, box),
-		Engine: h.engine, Provider: h.music, Library: tracks}).Handler())
+		Engine: h.engine, Provider: h.music, Library: tracks, Billing: payments}).Handler())
 	t.Cleanup(h.server.Close)
 	return h
 }
@@ -156,7 +157,7 @@ func TestSetsAreIsolatedEncryptedAndPlayTracks(t *testing.T) {
 	if _, err := os.Stat("/dev/null"); err != nil {
 		t.Skip()
 	}
-	h := start(t)
+	h := start(t, nil)
 	ctx := context.Background()
 	alice, aliceCookie := h.user("alice")
 	bob, bobCookie := h.user("bob")

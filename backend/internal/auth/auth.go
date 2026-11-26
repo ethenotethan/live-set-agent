@@ -74,8 +74,11 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 // Me returns the signed-in user's own profile, read through row-level security.
 func (a *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	var emailEnc, nameEnc []byte
+	var status string
+	var periodEnd *time.Time
 	err := a.db.WithUser(r.Context(), UserID(r.Context()), func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `select email_enc, name_enc from users where id = app_user_id()`).Scan(&emailEnc, &nameEnc)
+		return tx.QueryRow(r.Context(), `select email_enc, name_enc, subscription_status, subscription_period_end from users
+			where id = app_user_id()`).Scan(&emailEnc, &nameEnc, &status, &periodEnd)
 	})
 	if err != nil {
 		http.Error(w, `{"error":"Sign in first."}`, http.StatusUnauthorized)
@@ -84,7 +87,8 @@ func (a *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	email, _ := a.box.OpenString("users.email", emailEnc)
 	name, _ := a.box.OpenString("users.name", nameEnc)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"id": UserID(r.Context()), "email": email, "name": name})
+	json.NewEncoder(w).Encode(map[string]any{"id": UserID(r.Context()), "email": email, "name": name,
+		"subscription_status": status, "subscription_period_end": periodEnd})
 }
 
 // DevLogin signs in as a local user without Google. It exists only when Google is not configured.

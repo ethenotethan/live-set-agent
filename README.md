@@ -66,6 +66,18 @@ Suno is for one person's own machine only: its terms do not allow offering it to
 The database role in `DATABASE_URL` should not be a superuser. Superusers bypass row-level security;
 the server's own sign-in queries rely on being the table owner, not on bypassing it.
 
+## Billing
+
+Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` and a Stripe subscription is
+required to start a set; leave them unset and everything is free. Subscribing and managing a
+subscription happen on Stripe's own pages, so no card details touch this server. Stripe's webhooks are
+the only thing that changes a user's subscription status: each is checked against its signature, and
+signed-in users have no write access to their own row.
+
+In Stripe, create a recurring price and a webhook endpoint at `https://<your-site>/api/billing/webhook`
+for `checkout.session.completed` and the three `customer.subscription.*` events. Turn on the customer
+portal in Stripe's settings so "Manage subscription" works.
+
 ## Limits
 
 One set may run `REFLECT_LIMIT` reflections (default 80) and have `GENERATE_LIMIT` tracks generated
@@ -93,12 +105,13 @@ cd frontend && npm run build     # typecheck and build
 ```
 
 The backend tests cover two-user isolation at the database level, encryption of stored values,
-reflections, generation, the library picker, bucket storage and tempo measurement.
+reflections, generation, the library picker, bucket storage, tempo measurement, and billing against a
+stand-in for Stripe (checkout, the portal, webhook signatures, out-of-order events).
 
 ## State of things
 
 - Tested end to end in a headless browser with a stand-in inference server and synthetic tracks:
   sign-in, starting a set, camera tracking, reflections, beat-matched mixing and goals.
 - Not yet run against real services: Google sign-in, a real inference endpoint, Lyria, a real bucket,
-  and the Fly and Vercel deploys.
+  Stripe, and the Fly and Vercel deploys.
 - Tempo measurement is tested on synthetic drum tracks; real music will be less exact.

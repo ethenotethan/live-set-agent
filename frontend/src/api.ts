@@ -1,8 +1,11 @@
 // Everything the page asks the server, as React Query hooks plus the plain calls the session loop makes.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-export interface Config { dev_login: boolean; google: boolean; engine: string; provider: string; uploads: boolean; goals: string[] }
-export interface Me { id: string; email: string; name: string }
+export interface Config { dev_login: boolean; google: boolean; engine: string; provider: string; uploads: boolean; billing: boolean; goals: string[] }
+export interface Me { id: string; email: string; name: string; subscription_status: string; subscription_period_end: string | null }
+
+/** Whether someone may start a set: always when the server does not charge, otherwise with a live subscription. */
+export const mayPlay = (config: Config, me: Me) => !config.billing || me.subscription_status === "active" || me.subscription_status === "trialing";
 export interface SetInfo { id: string; status: "running" | "stopped"; goal: string; story: string; started_at: string }
 export interface TrackRequest { title: string; style: string; description: string; lyrics: string | null; bpm: number; key: string; instrumental: boolean }
 export interface Person { id: number | null; wearing: string; holding: string; doing: string }
@@ -47,9 +50,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const useConfig = () => useQuery({ queryKey: ["config"], queryFn: () => call<Config>("GET", "/api/config"), staleTime: Infinity });
 
-/** The signed-in user, or null when nobody is signed in. */
-export const useMe = () => useQuery({
-  queryKey: ["me"], retry: false, staleTime: 60_000,
+/** The signed-in user, or null when nobody is signed in. `watch` re-reads every few seconds, for the moments after paying. */
+export const useMe = (watch = false) => useQuery({
+  queryKey: ["me"], retry: false, staleTime: watch ? 0 : 60_000, refetchInterval: watch ? 2000 : false,
   queryFn: () => call<Me>("GET", "/api/me").catch((problem) => { if (problem instanceof ApiError && problem.status === 401) return null; throw problem; }),
 });
 
@@ -80,6 +83,13 @@ export function useUpdateSet() {
   return useMutation({
     mutationFn: ({ id, ...change }: { id: string; goal?: string; status?: "stopped" }) => call<SetInfo>("PATCH", `/api/sets/${id}`, change),
     onSuccess: () => client.invalidateQueries({ queryKey: ["set"] }),
+  });
+}
+/** Ask the server for a Stripe page (to subscribe, or to manage the subscription) and go there. */
+export function useBillingLink(kind: "checkout" | "portal") {
+  return useMutation({
+    mutationFn: () => call<{ url: string }>("POST", `/api/billing/${kind}`),
+    onSuccess: ({ url }) => window.location.assign(url),
   });
 }
 export function useUpload() {

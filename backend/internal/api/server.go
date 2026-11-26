@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
+	"github.com/ethenotethan/live-set-agent/backend/internal/billing"
 	"github.com/ethenotethan/live-set-agent/backend/internal/config"
 	"github.com/ethenotethan/live-set-agent/backend/internal/db"
 	"github.com/ethenotethan/live-set-agent/backend/internal/library"
@@ -30,6 +31,7 @@ type Server struct {
 	Engine   reflect.Engine // nil when no inference engine is configured
 	Provider music.Provider // nil when no music provider is configured
 	Library  *library.Library
+	Billing  *billing.Client // nil when Stripe is not configured: everything is then free
 
 	mu         sync.Mutex
 	jobs       map[string]*job // set id -> the track being generated for it
@@ -61,6 +63,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sets/{id}/reflections", user(s.reflect))
 	mux.Handle("POST /api/sets/{id}/next", user(s.next))
 	mux.Handle("POST /api/sets/{id}/plays", user(s.played))
+
+	mux.Handle("POST /api/billing/checkout", user(s.checkout))
+	mux.Handle("POST /api/billing/portal", user(s.portal))
+	mux.HandleFunc("POST /api/billing/webhook", s.webhook)
 
 	mux.Handle("GET /api/tracks", user(s.tracks))
 	mux.Handle("POST /api/tracks", user(s.upload))
@@ -104,6 +110,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		"engine":    name(s.Engine, s.Engine == nil),
 		"provider":  name(s.Provider, s.Provider == nil),
 		"uploads":   s.Cfg.DevLogin,
+		"billing":   s.Billing != nil,
 		"goals":     []string{"dance", "sad", "happy", "horny"},
 	})
 }

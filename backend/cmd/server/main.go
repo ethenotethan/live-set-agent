@@ -14,6 +14,7 @@ import (
 
 	"github.com/ethenotethan/live-set-agent/backend/internal/api"
 	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
+	"github.com/ethenotethan/live-set-agent/backend/internal/billing"
 	"github.com/ethenotethan/live-set-agent/backend/internal/blob"
 	"github.com/ethenotethan/live-set-agent/backend/internal/config"
 	"github.com/ethenotethan/live-set-agent/backend/internal/db"
@@ -88,6 +89,18 @@ func run() error {
 		log.Print("music provider: ", provider.Name())
 	} else {
 		log.Print("music provider: none (the library plays what it already holds)")
+	}
+
+	payments, err := billing.New(billing.Settings{SecretKey: cfg.StripeSecretKey, WebhookSecret: cfg.StripeWebhookSecret,
+		PriceID: cfg.StripePriceID, TrialDays: cfg.StripeTrialDays})
+	if err != nil {
+		return err
+	}
+	if payments != nil {
+		server.Billing = payments
+		log.Print("billing: Stripe subscriptions are required to start a set")
+	} else {
+		log.Print("billing: off (set the STRIPE_ values to charge)")
 	}
 
 	httpServer := &http.Server{Addr: cfg.Addr, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}

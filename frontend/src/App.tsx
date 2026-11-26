@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useConfig, useCurrentSet, useDevLogin, useLogout, useMe, useStartSet, useTracks, useUpdateSet } from "./api";
+import { mayPlay, useBillingLink, useConfig, useCurrentSet, useDevLogin, useLogout, useMe, useStartSet, useTracks, useUpdateSet, type Me } from "./api";
 import { CameraPanel, SecondPanel } from "./components/Camera";
 import { MixerPanel } from "./components/MixerPanel";
 import { GoalPanel, LibraryPanel, ReflectionPanel, RequestPanel } from "./components/Panels";
@@ -12,7 +12,7 @@ export function App() {
   const config = useConfig();
   if (me.isPending || config.isPending) return <p className="centre muted">Loading…</p>;
   if (me.error || config.error || !config.data) return <p className="centre error">The server is not answering. Check that it is running, then reload.</p>;
-  return me.data ? <Dashboard name={me.data.name || me.data.email} /> : <SignIn google={config.data.google} dev={config.data.dev_login} />;
+  return me.data ? <Dashboard me={me.data} /> : <SignIn google={config.data.google} dev={config.data.dev_login} />;
 }
 
 function SignIn({ google, dev }: { google: boolean; dev: boolean }) {
@@ -29,8 +29,15 @@ function SignIn({ google, dev }: { google: boolean; dev: boolean }) {
   );
 }
 
-function Dashboard({ name }: { name: string }) {
+// Stripe sends people back with ?billing=success before its webhook has necessarily arrived.
+const justPaid = new URLSearchParams(window.location.search).get("billing") === "success";
+
+function Dashboard({ me }: { me: Me }) {
   const config = useConfig().data!;
+  const allowed = mayPlay(config, me);
+  useMe(justPaid && !allowed); // keep checking until the payment shows up
+  const subscribe = useBillingLink("checkout");
+  const manage = useBillingLink("portal");
   const current = useCurrentSet(true);
   const tracks = useTracks(true);
   const startSet = useStartSet();
@@ -58,7 +65,7 @@ function Dashboard({ name }: { name: string }) {
     if (set) updateSet.mutate({ id: set.id, status: "stopped" });
     mixer.stopAll();
   };
-  const problem = startSet.error ?? updateSet.error ?? current.error ?? tracks.error;
+  const problem = startSet.error ?? updateSet.error ?? current.error ?? tracks.error ?? subscribe.error ?? manage.error;
 
   return (
     <>
@@ -69,15 +76,23 @@ function Dashboard({ name }: { name: string }) {
         <span>Inference: {config.engine || "not connected"}</span>
         <span>Music: {config.provider || "library only"}</span>
         <span className="grow" />
-        <span>{name}</span>
+        <span>{me.name || me.email}</span>
+        {config.billing && me.subscription_status !== "" && <button className="plain small" disabled={manage.isPending} onClick={() => manage.mutate()}>Manage subscription</button>}
         <button className="plain small" onClick={() => logout.mutate()}>Sign out</button>
       </header>
       <main>
         <section className="wide">
           <div className="setbar">
-            <button className={"big" + (set ? " on" : "")} disabled={startSet.isPending} onClick={set ? stop : start}>{set ? "Stop the set" : "Start the set"}</button>
+            {allowed || set
+              ? <button className={"big" + (set ? " on" : "")} disabled={startSet.isPending} onClick={set ? stop : start}>{set ? "Stop the set" : "Start the set"}</button>
+              : <button className="big" disabled={subscribe.isPending || justPaid} onClick={() => subscribe.mutate()}>{justPaid ? "Confirming payment…" : "Subscribe to start"}</button>}
             <div>
-              <div className="status" role="status">{set ? conductor.status : "Pick a goal, then start. The camera turns on and music follows."}</div>
+              <div className="status" role="status">
+                {set ? conductor.status : allowed ? "Pick a goal, then start. The camera turns on and music follows."
+                  : justPaid ? "Thanks. Waiting for the payment to be confirmed; this takes a few seconds."
+                  : me.subscription_status === "past_due" ? "The last payment did not go through. Update your card under Manage subscription."
+                  : "A subscription is needed to start a set. You can cancel any time."}
+              </div>
               {set && current.data && (
                 <div className="kv">
                   {current.data.reflections_used} of {current.data.reflections_limit} reflections · {current.data.generated} of {current.data.generate_limit} tracks made
