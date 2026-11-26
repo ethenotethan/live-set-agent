@@ -10,30 +10,40 @@ const REFLECT_EVERY = 45; // seconds between looks at the room
 const REFLECT_NO_SOONER = 15; // even when one is asked for early
 const ASK_EVERY = 3; // seconds between asking the server what is next
 
+/** What the listener has chosen for this session. */
+export interface Choices { instrumental: boolean; nudge: number }
+
 export interface Conductor {
   status: string; // one line on what the set is doing right now
   reflecting: boolean;
+  upNext: { title: string; detail: string } | null;
   /** Bring the next track in now instead of waiting for the playing one to end. */
   skip: () => void;
 }
 
-export function useConductor(set: SetInfo | null, tracker: Tracker, library: LibraryTrack[]): Conductor {
+export function useConductor(set: SetInfo | null, tracker: Tracker, library: LibraryTrack[], choices: Choices): Conductor {
   const client = useQueryClient();
   const [status, setStatus] = useState("");
   const [reflecting, setReflecting] = useState(false);
+  const [upNext, setUpNext] = useState<Conductor["upNext"]>(null);
   // The loop reads the latest values through refs, so the timer is set up once per set.
-  const latest = useRef({ tracker, library });
-  latest.current = { tracker, library };
+  const latest = useRef({ tracker, library, choices });
+  latest.current = { tracker, library, choices };
   const skipNow = useRef(false);
   const running = set?.status === "running" ? set : null;
   const [setId, goal] = [running?.id ?? "", running?.goal ?? ""];
   const goalRef = useRef(goal);
   const goalChanged = useRef(false);
   if (goalRef.current !== goal) [goalRef.current, goalChanged.current] = [goal, true];
+  // A change of energy or vocals redirects the music just as a change of goal does.
+  const steer = `${choices.nudge}|${choices.instrumental}`;
+  const steerRef = useRef(steer);
+  if (steerRef.current !== steer) [steerRef.current, goalChanged.current] = [steer, true];
 
   useEffect(() => {
     if (!setId) {
       setStatus("");
+      setUpNext(null);
       return;
     }
     let stopped = false;
@@ -53,7 +63,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       wantReflection = false;
       setReflecting(true);
       try {
-        await reflect(setId, latest.current.tracker.snapshot(REFLECT_EVERY));
+        await reflect(setId, { ...latest.current.tracker.snapshot(REFLECT_EVERY), ...latest.current.choices });
         void client.invalidateQueries({ queryKey: ["set"] });
       } catch (problem) {
         if (!stopped) setStatus(problem instanceof Error ? problem.message : "The reflection failed.");
@@ -67,16 +77,18 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       asking = true;
       lastAsk = Date.now();
       try {
-        const answer = await nextTrack(setId, mixer.liveBpm());
+        const answer = await nextTrack(setId, mixer.liveBpm(), latest.current.choices.nudge);
         if (stopped) return;
         if (answer.kind === "track") {
           if (playedHere.includes(answer.track.id)) return; // asked before the last play was recorded
           queued = answer.track;
           nothingNew = "";
+          setUpNext({ title: answer.track.title, detail: `${answer.track.bpm ? answer.track.bpm.toFixed(0) + " BPM · " : ""}${answer.from === "generated" ? "just made" : "from the library"}` });
           setStatus(`Next up: "${answer.track.title}"${answer.from === "generated" ? ", just made" : ", from the library"}.`);
           void client.invalidateQueries({ queryKey: ["tracks"] });
         } else if (answer.kind === "generating") {
           setStatus(`Making "${answer.title}"… (${clock(answer.for_s)})`);
+          setUpNext({ title: answer.title, detail: "being made…" });
         } else if (answer.need === "reflection") {
           wantReflection = true;
           setStatus("Reading the room for the next track…");
@@ -95,6 +107,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       if (!plan || stopped) return;
       playedHere.push(track.id);
       setStatus(`Playing "${track.title}".`);
+      setUpNext(null);
       recordPlay(setId, track.id).then(() => client.invalidateQueries({ queryKey: ["set"] })).catch(() => {});
       wantReflection = true; // a new track is playing: time for a fresh look, and to line up the one after
     };
@@ -102,7 +115,10 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
     const tick = () => {
       if (stopped) return;
       const since = (Date.now() - lastReflect) / 1000;
-      if (goalChanged.current) [goalChanged.current, wantReflection, queued] = [false, true, null]; // a queued track was for the old goal
+      if (goalChanged.current) { // a queued track was chosen for the old goal or the old energy
+        [goalChanged.current, wantReflection, queued] = [false, true, null];
+        setUpNext(null);
+      }
       // Give the camera a few seconds to come up, so the first look has a frame to go on.
       const cameraComing = latest.current.tracker.status === "starting" && Date.now() - began < 8000;
       if (!reflectingNow && !cameraComing && (since >= REFLECT_EVERY || (wantReflection && since >= REFLECT_NO_SOONER))) void look();
@@ -136,7 +152,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
     };
   }, [setId, client]);
 
-  return { status, reflecting, skip: () => { skipNow.current = true; } };
+  return { status, reflecting, upNext, skip: () => { skipNow.current = true; } };
 }
 
 export const clock = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, "0")}`;

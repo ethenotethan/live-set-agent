@@ -16,6 +16,7 @@ export interface Reflection {
   goal_progress?: string | null; move?: string | null; track?: TrackRequest;
 }
 export interface Play { track_id: string; title: string; at: string }
+export interface AccountStats { sessions: number; seconds: number; tracks: number; top_goal: string; top_goal_sessions: number }
 export interface CurrentSet {
   set: SetInfo | null; reflection?: Reflection | null; plays?: Play[];
   reflections_used?: number; reflections_limit?: number; generated?: number; generate_limit?: number;
@@ -92,6 +93,12 @@ export function useBillingLink(kind: "checkout" | "portal") {
     onSuccess: ({ url }) => window.location.assign(url),
   });
 }
+export const useAccount = () => useQuery({ queryKey: ["account"], queryFn: () => call<AccountStats>("GET", "/api/account") });
+
+export function useDeleteAccount() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: () => call<void>("DELETE", "/api/account"), onSuccess: () => client.invalidateQueries() });
+}
 export function useUpload() {
   const client = useQueryClient();
   return useMutation({
@@ -101,14 +108,17 @@ export function useUpload() {
 }
 
 // The session loop's own calls. They are writes made on a timer, so they are plain functions.
-export const reflect = (setId: string, snapshot: { frame: string; digest: string; people: string; window: number }) =>
+export const reflect = (setId: string, snapshot: { frame: string; digest: string; people: string; window: number; instrumental: boolean; nudge: number }) =>
   call<Reflection>("POST", `/api/sets/${setId}/reflections`, snapshot);
 
 export const recordPlay = (setId: string, trackId: string) => call<void>("POST", `/api/sets/${setId}/plays`, { track_id: trackId });
 
-export async function nextTrack(setId: string, playingBpm: number): Promise<Next> {
+/** Say what the listener thought of a track this set played. */
+export const sendFeedback = (setId: string, trackId: string, liked: boolean) => call<void>("POST", `/api/sets/${setId}/feedback`, { track_id: trackId, liked });
+
+export async function nextTrack(setId: string, playingBpm: number, nudge: number): Promise<Next> {
   try {
-    const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm });
+    const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm, nudge });
     if (answer.track) return { kind: "track", track: answer.track, from: answer.from ?? "library" };
     return { kind: "generating", title: answer.title ?? "", for_s: answer.for_s ?? 0 };
   } catch (problem) {

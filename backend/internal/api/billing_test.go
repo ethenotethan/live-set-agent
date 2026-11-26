@@ -157,6 +157,13 @@ func TestSubscriptionGatesSetsAndFollowsWebhooks(t *testing.T) {
 		t.Fatalf("reflection after cancelling: %d", code)
 	}
 
+	// An account with a live subscription cannot be deleted out from under it; a cancelled one can.
+	webhook("", subscription("updated", "active", now+40))
+	if code, _ := h.call(aliceCookie, "DELETE", "/api/account", nil); code != 409 {
+		t.Fatalf("deleted an account with a live subscription: %d", code)
+	}
+	webhook("", subscription("deleted", "active", now+50))
+
 	// Nobody can mark themselves subscribed through the database either.
 	err = h.db.WithUser(ctx, alice, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `update users set subscription_status = 'active' where id = app_user_id()`)

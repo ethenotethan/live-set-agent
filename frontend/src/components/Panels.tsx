@@ -1,33 +1,5 @@
-import { useState } from "react";
 import { useUpload, type LibraryTrack, type Play, type Reflection } from "../api";
 import { clock } from "../session/useConductor";
-
-const labels: Record<string, string> = { dance: "Make us dance", sad: "Make us sad", happy: "Make us happy", horny: "Make us horny" };
-
-export function GoalPanel({ presets, goal, onGoal, reflection, running }: {
-  presets: string[]; goal: string; onGoal: (goal: string) => void; reflection: Reflection | null; running: boolean;
-}) {
-  const [text, setText] = useState("");
-  const custom = goal !== "" && !presets.includes(goal);
-  const waiting = running && reflection != null && (reflection.goal ?? "") !== goal;
-  return (
-    <section>
-      <h2>Goal: where to take the room</h2>
-      <div>
-        <button className={"goal" + (goal === "" ? " on" : "")} onClick={() => onGoal("")}>Follow the room</button>
-        {presets.map((preset) => <button key={preset} className={"goal" + (goal === preset ? " on" : "")} onClick={() => onGoal(preset)}>{labels[preset] ?? preset}</button>)}
-      </div>
-      <form className="row" onSubmit={(event) => { event.preventDefault(); if (text.trim()) { onGoal(text.trim()); setText(""); } }}>
-        <input aria-label="Your own goal" placeholder="or type your own: make us …" maxLength={200} value={text} onChange={(event) => setText(event.target.value)} />
-        <button className="small">Set</button>
-      </form>
-      <p className="kv">
-        {custom && `Goal: ${goal}. `}
-        {waiting ? "Writing a track for the new goal…" : goal && reflection ? `Room is ${reflection.goal_progress ?? "unclear"} from the goal. ${reflection.move ?? ""}` : ""}
-      </p>
-    </section>
-  );
-}
 
 export function RequestPanel({ reflection }: { reflection: Reflection | null }) {
   const track = reflection?.track;

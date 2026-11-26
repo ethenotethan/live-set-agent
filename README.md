@@ -21,6 +21,16 @@ make us happy, or any sentence you type.
 4. **The mixer brings it in.** Each track's tempo and beat are measured from the audio. The next track is
    matched to the one playing, started on its beat, crossfaded over 32 beats, then eased back to its own tempo.
 
+## The screens
+
+There are four: sign in, pick a goal, the session, and the account page. `docs/mockup.html` is the
+design they were built from. The session shows the track, play controls, like and "not for me", an
+energy nudge, how close the room is to the goal, the camera, and what is up next. The working detail
+(mixer decks, the tracker's numbers, the last check-in, the library) is folded away under "Under the hood".
+
+The product name and the goal presets' labels live in `frontend/src/brand.ts`; the presets themselves
+(what each one asks the music to do, and its tempo range) are in `backend/internal/reflect/prompt.go`.
+
 ## Run it on your machine
 
 Needs Go 1.26, Node 22 and `ffmpeg`. Nothing else has to be installed or configured:
