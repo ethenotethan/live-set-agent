@@ -25,6 +25,7 @@ type Config struct {
 	S3Region    string
 	StaticDir   string // the built frontend
 	DataKey     []byte // 32 bytes; encrypts personal columns before they reach Postgres
+	Production  bool   // ENV=production: a hosted server, with none of the local conveniences
 
 	GoogleClientID     string
 	GoogleClientSecret string
@@ -106,7 +107,8 @@ func Load() (Config, error) {
 		return c, errors.New("no way to sign in: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or DEV_LOGIN=1")
 	}
 
-	if env("ENV", "") == "production" {
+	c.Production = env("ENV", "") == "production"
+	if c.Production {
 		// A hosted server must never fall back to the conveniences meant for one person's machine.
 		switch {
 		case c.DatabaseURL == "":

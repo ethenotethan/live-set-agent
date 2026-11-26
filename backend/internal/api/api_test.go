@@ -92,10 +92,7 @@ func start(t *testing.T, payments *billing.Client) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	if err := database.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.Migrate(ctx); err != nil { // running it twice must be harmless
+	if err := db.Up(url); err != nil {
 		t.Fatal(err)
 	}
 	box, _ := secret.New(bytes.Repeat([]byte{7}, 32))

@@ -6,6 +6,8 @@
 -- app_rls has no access to auth_sessions at all.
 --
 -- Columns ending in _enc are encrypted by the server before they are stored (internal/secret).
+begin;
+set local lock_timeout = '5s'; -- give up rather than queue behind a long-running query and block everyone else
 
 do $$ begin
   if not exists (select from pg_roles where rolname = 'app_rls') then
@@ -110,3 +112,5 @@ create policy read_library on tracks for select to app_rls
   using (app_user_id() is not null);
 create policy add_own_track on tracks for insert to app_rls
   with check (created_by = app_user_id());
+
+commit;

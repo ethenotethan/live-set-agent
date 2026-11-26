@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -25,9 +26,75 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		err = migrate(os.Args[2:])
+	} else {
+		err = run()
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+const migrateUsage = `usage: server migrate <command>
+
+  up            apply every migration that has not run yet
+  down [N]      undo the last N migrations (default 1)
+  version       print which migration the database is at
+  force V       record the schema as being at V without running anything,
+                after repairing a migration that failed half-way
+
+The database is the one in DATABASE_URL.`
+
+// migrate changes the schema. It is run as a release step, before a new version takes traffic, and
+// needs nothing but the database address.
+func migrate(args []string) error {
+	url := os.Getenv("DATABASE_URL")
+	if len(args) == 0 || url == "" {
+		return errors.New(migrateUsage)
+	}
+	number := func(fallback int) (int, error) {
+		if len(args) < 2 {
+			if fallback < 0 {
+				return 0, errors.New(migrateUsage)
+			}
+			return fallback, nil
+		}
+		return strconv.Atoi(args[1])
+	}
+	var err error
+	switch args[0] {
+	case "up":
+		err = db.Up(url)
+	case "down":
+		var steps int
+		if steps, err = number(1); err == nil {
+			err = db.Down(url, steps)
+		}
+	case "force":
+		var version int
+		if version, err = number(-1); err == nil {
+			err = db.Force(url, version)
+		}
+	case "version":
+	default:
+		return errors.New(migrateUsage)
+	}
+	if err != nil {
+		return err
+	}
+	version, dirty, err := db.Version(url)
+	if err != nil {
+		return err
+	}
+	latest, _ := db.Latest()
+	state := ""
+	if dirty {
+		state = " (a migration failed half-way)"
+	}
+	log.Printf("schema is at migration %d of %d%s", version, latest, state)
+	return nil
 }
 
 func run() error {
@@ -48,14 +115,22 @@ func run() error {
 		defer stopLocal()
 		url = local
 	}
+	// A hosted server never changes the schema as it starts: that is the release step's job
+	// (`server migrate up`), and here it only confirms the schema is the one it was built for.
+	// On your own machine there is no release step, so it migrates for you.
+	if cfg.Production {
+		err = db.Check(url)
+	} else {
+		err = db.Up(url)
+	}
+	if err != nil {
+		return err
+	}
 	database, err := db.Open(ctx, url)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-	if err := database.Migrate(ctx); err != nil {
-		return err
-	}
 
 	box, err := secret.New(cfg.DataKey)
 	if err != nil {

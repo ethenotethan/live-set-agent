@@ -1,18 +1,12 @@
-// Package db opens Postgres, applies migrations, and runs each request's queries under row-level security.
+// Package db opens Postgres, migrates its schema, and runs each request's queries under row-level security.
 package db
 
 import (
 	"context"
-	"embed"
-	"fmt"
-	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed migrations/*.sql
-var migrations embed.FS
 
 type DB struct{ Pool *pgxpool.Pool }
 
@@ -29,46 +23,6 @@ func Open(ctx context.Context, url string) (*DB, error) {
 }
 
 func (d *DB) Close() { d.Pool.Close() }
-
-// Migrate applies every migration file that has not run yet, in name order, each in its own transaction.
-func (d *DB) Migrate(ctx context.Context) error {
-	if _, err := d.Pool.Exec(ctx, `create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`); err != nil {
-		return err
-	}
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		return err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		var done bool
-		if err := d.Pool.QueryRow(ctx, `select exists (select from schema_migrations where name = $1)`, name).Scan(&done); err != nil {
-			return err
-		}
-		if done {
-			continue
-		}
-		sql, err := migrations.ReadFile("migrations/" + name)
-		if err != nil {
-			return err
-		}
-		err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, string(sql)); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `insert into schema_migrations (name) values ($1)`, name)
-			return err
-		})
-		if err != nil {
-			return fmt.Errorf("migration %s: %w", name, err)
-		}
-	}
-	return nil
-}
 
 // WithUser runs fn in a transaction that can only see and change the given user's rows: it switches to
 // the role the row-level security policies apply to and tells them who is asking. Both settings end

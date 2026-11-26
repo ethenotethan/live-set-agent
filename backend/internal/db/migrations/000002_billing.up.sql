@@ -1,4 +1,6 @@
--- Subscriptions. Stripe is the source of truth; these columns mirror what its webhooks report.
+-- Subscriptions. Stripe is the source of truth; these columns mirror what its webhooks report.begin;
+set local lock_timeout = '5s'; -- give up rather than queue behind a long-running query and block everyone else
+
 alter table users
   add column stripe_customer_id      text unique,
   add column subscription_id         text,
@@ -9,3 +11,5 @@ alter table users
 -- A signed-in user may read their own row but never write it: otherwise anyone could mark
 -- themselves as subscribed. Billing columns are written only by the webhook, as the table owner.
 revoke update on users from app_rls;
+
+commit;
