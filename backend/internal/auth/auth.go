@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,10 +34,9 @@ type Auth struct {
 	db  *db.DB
 	box *secret.Box
 
-	once     sync.Once
+	mu       sync.Mutex // guards the two fields below, which are filled in on first use
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
-	setupErr error
 }
 
 func New(cfg config.Config, database *db.DB, box *secret.Box) *Auth {
@@ -112,62 +112,83 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// google prepares the sign-in settings the first time they are needed, by asking Google's sign-in
+// service for its addresses and signing keys. A failure is not remembered, so the next attempt retries.
 func (a *Auth) google(ctx context.Context) error {
-	a.once.Do(func() {
-		if a.cfg.GoogleClientID == "" {
-			a.setupErr = errors.New("Google sign-in is not configured")
-			return
-		}
-		provider, err := oidc.NewProvider(ctx, "https://accounts.google.com")
-		if err != nil {
-			a.setupErr = err
-			return
-		}
-		a.oauth = &oauth2.Config{ClientID: a.cfg.GoogleClientID, ClientSecret: a.cfg.GoogleClientSecret,
-			Endpoint: provider.Endpoint(), RedirectURL: a.cfg.PublicURL + "/api/auth/google/callback",
-			Scopes: []string{oidc.ScopeOpenID, "email", "profile"}}
-		a.verifier = provider.Verifier(&oidc.Config{ClientID: a.cfg.GoogleClientID})
-	})
-	return a.setupErr
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.oauth != nil {
+		return nil
+	}
+	if a.cfg.GoogleClientID == "" || a.cfg.GoogleClientSecret == "" {
+		return errors.New("Google sign-in is not configured")
+	}
+	provider, err := oidc.NewProvider(ctx, a.cfg.GoogleIssuer)
+	if err != nil {
+		return err
+	}
+	a.verifier = provider.Verifier(&oidc.Config{ClientID: a.cfg.GoogleClientID})
+	a.oauth = &oauth2.Config{ClientID: a.cfg.GoogleClientID, ClientSecret: a.cfg.GoogleClientSecret,
+		Endpoint: provider.Endpoint(), RedirectURL: a.cfg.PublicURL + "/api/auth/google/callback",
+		Scopes: []string{oidc.ScopeOpenID, "email", "profile"}}
+	return nil
 }
 
-// GoogleStart sends the browser to Google. The state and the PKCE verifier wait in a short-lived cookie.
+// failed sends the browser back to the sign-in page with a short code saying what went wrong; the
+// page turns the code into a sentence. Details go to the server log, never to the browser.
+func (a *Auth) failed(w http.ResponseWriter, r *http.Request, code string, err error) {
+	if err != nil {
+		log.Printf("google sign-in (%s): %v", code, err)
+	}
+	http.SetCookie(w, a.cookie(stateCookie, "", -1))
+	http.Redirect(w, r, "/?signin="+code, http.StatusFound)
+}
+
+// GoogleStart sends the browser to Google. Three values wait in a short-lived cookie for the way
+// back: a state (proves the answer belongs to this browser), a PKCE verifier (proves the code is
+// redeemed by whoever asked for it) and a nonce (proves the identity token was issued for this attempt).
 func (a *Auth) GoogleStart(w http.ResponseWriter, r *http.Request) {
 	if err := a.google(r.Context()); err != nil {
-		http.Error(w, "Google sign-in is not available.", http.StatusServiceUnavailable)
+		a.failed(w, r, "unavailable", err)
 		return
 	}
-	state, verifier := token(), oauth2.GenerateVerifier()
-	pending := a.cookie(stateCookie, state+"."+verifier, 600)
-	http.SetCookie(w, pending)
-	http.Redirect(w, r, a.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	state, verifier, nonce := token(), oauth2.GenerateVerifier(), token()
+	http.SetCookie(w, a.cookie(stateCookie, state+"."+verifier+"."+nonce, 600))
+	http.Redirect(w, r, a.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce),
+		oauth2.SetAuthURLParam("prompt", "select_account")), http.StatusFound)
 }
 
 // GoogleCallback checks what Google sent back, finds or creates the user, and starts a session.
 func (a *Auth) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 	if err := a.google(r.Context()); err != nil {
-		http.Error(w, "Google sign-in is not available.", http.StatusServiceUnavailable)
+		a.failed(w, r, "unavailable", err)
 		return
 	}
-	pending, err := r.Cookie(stateCookie)
-	state, verifier, ok := "", "", false
-	if err == nil {
-		state, verifier, ok = strings.Cut(pending.Value, ".")
+	var waiting []string
+	if pending, err := r.Cookie(stateCookie); err == nil {
+		waiting = strings.Split(pending.Value, ".")
 	}
-	http.SetCookie(w, a.cookie(stateCookie, "", -1))
-	if !ok || state == "" || r.URL.Query().Get("state") != state {
-		http.Error(w, "The sign-in did not start in this browser. Try again.", http.StatusBadRequest)
+	if len(waiting) != 3 || waiting[0] == "" || r.URL.Query().Get("state") != waiting[0] {
+		a.failed(w, r, "state", nil)
 		return
 	}
-	exchanged, err := a.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), oauth2.VerifierOption(verifier))
+	if denied := r.URL.Query().Get("error"); denied != "" { // the person pressed Cancel at Google
+		a.failed(w, r, "cancelled", nil)
+		return
+	}
+	exchanged, err := a.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), oauth2.VerifierOption(waiting[1]))
 	if err != nil {
-		http.Error(w, "Google did not confirm the sign-in. Try again.", http.StatusBadGateway)
+		a.failed(w, r, "exchange", err)
 		return
 	}
 	raw, _ := exchanged.Extra("id_token").(string)
-	idToken, err := a.verifier.Verify(r.Context(), raw)
+	idToken, err := a.verifier.Verify(r.Context(), raw) // signature, issuer, audience and expiry
 	if err != nil {
-		http.Error(w, "Google's answer could not be verified.", http.StatusBadGateway)
+		a.failed(w, r, "token", err)
+		return
+	}
+	if idToken.Nonce != waiting[2] {
+		a.failed(w, r, "token", errors.New("the identity token's nonce does not match"))
 		return
 	}
 	var claims struct {
@@ -175,14 +196,17 @@ func (a *Auth) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 		Verified bool   `json:"email_verified"`
 		Name     string `json:"name"`
 	}
-	if err := idToken.Claims(&claims); err != nil || !claims.Verified {
-		http.Error(w, "That Google account has no verified email address.", http.StatusForbidden)
+	if err := idToken.Claims(&claims); err != nil || !claims.Verified || claims.Email == "" {
+		a.failed(w, r, "unverified", err)
 		return
 	}
+	// The subject is Google's permanent id for the account. Email addresses can change hands, so the
+	// account is never looked up by email.
 	if err := a.signIn(w, r, "google:"+idToken.Subject, claims.Email, claims.Name); err != nil {
-		http.Error(w, "Could not sign in.", http.StatusInternalServerError)
+		a.failed(w, r, "server", err)
 		return
 	}
+	http.SetCookie(w, a.cookie(stateCookie, "", -1))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
