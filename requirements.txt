@@ -1,5 +1,0 @@
-ultralytics==8.4.215
-opencv-python==5.1.0.95
-numpy==2.5.5
-torch==2.15.0
-lap==0.5.14

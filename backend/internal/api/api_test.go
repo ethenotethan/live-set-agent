@@ -1,0 +1,333 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"math"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
+	"github.com/ethenotethan/live-set-agent/backend/internal/billing"
+	"github.com/ethenotethan/live-set-agent/backend/internal/blob"
+	"github.com/ethenotethan/live-set-agent/backend/internal/config"
+	"github.com/ethenotethan/live-set-agent/backend/internal/db"
+	"github.com/ethenotethan/live-set-agent/backend/internal/library"
+	"github.com/ethenotethan/live-set-agent/backend/internal/music"
+	"github.com/ethenotethan/live-set-agent/backend/internal/reflect"
+	"github.com/ethenotethan/live-set-agent/backend/internal/secret"
+)
+
+// wav is a click track at the given tempo: enough for the library to measure.
+func wav(bpm float64, seconds int) []byte {
+	const rate = 22050
+	samples := make([]int16, rate*seconds)
+	for k := 0; float64(k)*60/bpm < float64(seconds-1); k++ {
+		at := int(float64(k) * 60 / bpm * rate)
+		for i := 0; i < rate/5; i++ {
+			t := float64(i) / rate
+			samples[at+i] += int16(20000 * math.Sin(2*math.Pi*(120*math.Exp(-t*30)+45)*t) * math.Exp(-t*14))
+		}
+	}
+	var out bytes.Buffer
+	out.WriteString("RIFF")
+	binary.Write(&out, binary.LittleEndian, uint32(36+len(samples)*2))
+	out.WriteString("WAVEfmt ")
+	for _, field := range []any{uint32(16), uint16(1), uint16(1), uint32(rate), uint32(rate * 2), uint16(2), uint16(16)} {
+		binary.Write(&out, binary.LittleEndian, field) // chunk size, PCM, mono, rate, bytes per second, block size, bits
+	}
+	out.WriteString("data")
+	binary.Write(&out, binary.LittleEndian, uint32(len(samples)*2))
+	binary.Write(&out, binary.LittleEndian, samples)
+	return out.Bytes()
+}
+
+type fakeEngine struct{ seen []reflect.Snapshot }
+
+func (f *fakeEngine) Name() string { return "fake" }
+func (f *fakeEngine) Reflect(_ context.Context, s reflect.Snapshot) (reflect.Summary, error) {
+	f.seen = append(f.seen, s)
+	return reflect.Summary{CostUSD: 0.001, Took: time.Millisecond, Body: map[string]any{
+		"scene": "Two people talking in a kitchen.", "story": "A quiet evening so far.", "energy": "low",
+		"track": map[string]any{"title": "First Pulse", "style": "tech house", "description": "lift it", "bpm": 118.0,
+			"key": "C minor", "lyrics": "[Verse]\nfeel it", "instrumental": false},
+	}}, nil
+}
+
+type fakeProvider struct{ asked []music.Request }
+
+func (f *fakeProvider) Name() string { return "fake" }
+func (f *fakeProvider) Generate(_ context.Context, r music.Request) (music.Track, error) {
+	f.asked = append(f.asked, r)
+	return music.Track{Audio: wav(120, 20), Extension: "wav", SourceID: "x"}, nil
+}
+
+type harness struct {
+	t      *testing.T
+	server *httptest.Server
+	db     *db.DB
+	engine *fakeEngine
+	music  *fakeProvider
+}
+
+func start(t *testing.T, payments *billing.Client) *harness {
+	url, stop, err := db.StartEmbedded(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop() })
+	ctx := context.Background()
+	database, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if err := database.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrate(ctx); err != nil { // running it twice must be harmless
+		t.Fatal(err)
+	}
+	box, _ := secret.New(bytes.Repeat([]byte{7}, 32))
+	files, _ := blob.Open(blob.Settings{Dir: t.TempDir()})
+	tracks := library.New(files)
+	cfg := config.Config{PublicURL: "http://test", DevLogin: true, ReflectLimit: 3, GenerateLimit: 1, StaticDir: t.TempDir()}
+	h := &harness{t: t, db: database, engine: &fakeEngine{}, music: &fakeProvider{}}
+	h.server = httptest.NewServer((&Server{Cfg: cfg, DB: database, Box: box, Auth: auth.New(cfg, database, box),
+		Engine: h.engine, Provider: h.music, Library: tracks, Billing: payments}).Handler())
+	t.Cleanup(h.server.Close)
+	return h
+}
+
+// user creates a user with a live session and returns the user's id and session cookie.
+func (h *harness) user(name string) (string, *http.Cookie) {
+	var id string
+	if err := h.db.Pool.QueryRow(context.Background(), `insert into users (subject) values ($1) returning id::text`, "test:"+name).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("token-" + name))
+	if _, err := h.db.Pool.Exec(context.Background(), `insert into auth_sessions (token_hash, user_id, expires_at) values ($1, $2::uuid, now() + interval '1 hour')`, sum[:], id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id, &http.Cookie{Name: "lsa_session", Value: "token-" + name}
+}
+
+func (h *harness) call(cookie *http.Cookie, method, path string, body any) (int, map[string]any) {
+	var reader *bytes.Reader
+	switch b := body.(type) {
+	case nil:
+		reader = bytes.NewReader(nil)
+	case *bytes.Buffer:
+		reader = bytes.NewReader(b.Bytes())
+	default:
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	}
+	request, _ := http.NewRequest(method, h.server.URL+path, reader)
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	if form, ok := body.(*bytes.Buffer); ok {
+		request.Header.Set("Content-Type", formType)
+		_ = form
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var out map[string]any
+	json.NewDecoder(response.Body).Decode(&out)
+	return response.StatusCode, out
+}
+
+var formType string
+
+func TestSetsAreIsolatedEncryptedAndPlayTracks(t *testing.T) {
+	if _, err := os.Stat("/dev/null"); err != nil {
+		t.Skip()
+	}
+	h := start(t, nil)
+	ctx := context.Background()
+	alice, aliceCookie := h.user("alice")
+	bob, bobCookie := h.user("bob")
+
+	// Signed out, nothing is reachable.
+	if status, _ := h.call(nil, "GET", "/api/sets/current", nil); status != 401 {
+		t.Fatalf("signed out: got %d", status)
+	}
+
+	// Alice starts a set with a goal in her own words.
+	status, started := h.call(aliceCookie, "POST", "/api/sets", map[string]string{"goal": "make us nostalgic for summer"})
+	if status != 201 || started["goal"] != "make us nostalgic for summer" {
+		t.Fatalf("start set: %d %v", status, started)
+	}
+	setID := started["id"].(string)
+
+	// Encryption at rest: the goal is not readable in the table itself.
+	var stored []byte
+	h.db.Pool.QueryRow(ctx, `select goal_enc from sets where id = $1::uuid`, setID).Scan(&stored)
+	if len(stored) == 0 || bytes.Contains(stored, []byte("nostalgic")) {
+		t.Fatalf("goal is stored in the clear: %q", stored)
+	}
+
+	// Bob cannot see, change, or reflect on Alice's set.
+	if _, current := h.call(bobCookie, "GET", "/api/sets/current", nil); current["set"] != nil {
+		t.Fatalf("bob sees a set: %v", current)
+	}
+	if status, _ := h.call(bobCookie, "PATCH", "/api/sets/"+setID, map[string]string{"goal": "mine now"}); status != 404 {
+		t.Fatalf("bob changed alice's set: %d", status)
+	}
+	if status, _ := h.call(bobCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "x"}); status != 404 {
+		t.Fatalf("bob reflected on alice's set: %d", status)
+	}
+
+	// The same holds in the database itself, whatever the handlers do.
+	count := func(user, table string) (n int) {
+		if err := h.db.WithUser(ctx, user, func(tx pgx.Tx) error { return tx.QueryRow(ctx, `select count(*) from `+table).Scan(&n) }); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count(alice, "sets") != 1 || count(bob, "sets") != 0 || count(bob, "users") != 1 {
+		t.Fatalf("row-level security: alice sees %d sets, bob sees %d sets and %d users", count(alice, "sets"), count(bob, "sets"), count(bob, "users"))
+	}
+	if err := h.db.WithUser(ctx, bob, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `insert into sets (user_id) values ($1::uuid)`, alice)
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "row-level security") {
+		t.Fatalf("bob inserted a set as alice: %v", err)
+	}
+	if err := h.db.WithUser(ctx, bob, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `select * from auth_sessions`)
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("a signed-in user can read sessions: %v", err)
+	}
+
+	// With an empty library and no reflection yet, there is nothing to play.
+	if status, need := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", nil); status != 409 || need["need"] != "reflection" {
+		t.Fatalf("next before a reflection: %d %v", status, need)
+	}
+
+	// A reflection is stored encrypted, carries the goal to the engine, and updates the story.
+	status, reflection := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "people 2, motion 0.1", "window": 45})
+	if status != 201 || reflection["scene"] != "Two people talking in a kitchen." {
+		t.Fatalf("reflect: %d %v", status, reflection)
+	}
+	if h.engine.seen[0].Goal != "make us nostalgic for summer" || h.engine.seen[0].Digest != "people 2, motion 0.1" {
+		t.Fatalf("engine saw %+v", h.engine.seen[0])
+	}
+	h.db.Pool.QueryRow(ctx, `select body_enc from reflections where set_id = $1::uuid`, setID).Scan(&stored)
+	if bytes.Contains(stored, []byte("kitchen")) {
+		t.Fatal("the reflection is stored in the clear")
+	}
+	if _, current := h.call(aliceCookie, "GET", "/api/sets/current", nil); current["set"].(map[string]any)["story"] != "A quiet evening so far." {
+		t.Fatalf("story not kept: %v", current["set"])
+	}
+
+	// Next now has the provider make the track; the client asks again until it is ready.
+	status, pending := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", nil)
+	if status != 202 || pending["title"] != "First Pulse" {
+		t.Fatalf("next: %d %v", status, pending)
+	}
+	var track map[string]any
+	for i := 0; i < 100 && track == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if status, got := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", nil); status == 200 {
+			track = got["track"].(map[string]any)
+		}
+	}
+	if track == nil || math.Abs(track["bpm"].(float64)-120) > 0.1 || track["source"] != "fake" {
+		t.Fatalf("generated track: %v", track)
+	}
+	if h.music.asked[0].BPM != 118 || h.music.asked[0].Lyrics == "" {
+		t.Fatalf("provider was asked for %+v", h.music.asked[0])
+	}
+	if track["goal"] != "" {
+		t.Fatalf("a typed goal became a tag on a shared track: %v", track["goal"])
+	}
+	trackID := track["id"].(string)
+
+	// The audio is served, and Bob can hear the shared library too.
+	for _, cookie := range []*http.Cookie{aliceCookie, bobCookie} {
+		request, _ := http.NewRequest("GET", h.server.URL+"/api/tracks/"+trackID+"/audio", nil)
+		request.AddCookie(cookie)
+		response, _ := http.DefaultClient.Do(request)
+		if response.StatusCode != 200 {
+			t.Fatalf("audio: %d", response.StatusCode)
+		}
+		response.Body.Close()
+	}
+
+	// Once played, it is not offered again, and the set's one generation is spent.
+	if status, _ := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/plays", map[string]string{"track_id": trackID}); status != 204 {
+		t.Fatalf("played: %d", status)
+	}
+	h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "y"})
+	if h.engine.seen[1].Recent[0].Title != "First Pulse" {
+		t.Fatalf("the engine was not told what played: %+v", h.engine.seen[1].Recent)
+	}
+	if status, need := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]float64{"playing_bpm": 120}); status != 409 || need["need"] != "limit" {
+		t.Fatalf("next past the limit: %d %v", status, need)
+	}
+
+	// An uploaded track near the playing tempo is picked from the library, with no provider call.
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	part, _ := writer.CreateFormFile("file", "Slow Burn.wav")
+	part.Write(wav(124, 20))
+	writer.Close()
+	formType = writer.FormDataContentType()
+	if status, uploaded := h.call(aliceCookie, "POST", "/api/tracks", &form); status != 201 || math.Abs(uploaded["bpm"].(float64)-124) > 0.1 {
+		t.Fatalf("upload: %d %v", status, uploaded)
+	}
+	status, picked := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]float64{"playing_bpm": 120})
+	if status != 200 || picked["from"] != "library" || picked["track"].(map[string]any)["title"] != "Slow Burn" {
+		t.Fatalf("pick from library: %d %v", status, picked)
+	}
+	if len(h.music.asked) != 1 {
+		t.Fatalf("the provider was called %d times", len(h.music.asked))
+	}
+
+	// Reflections stop at the set's limit.
+	h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "z"})
+	if status, _ := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "z"}); status != 429 {
+		t.Fatalf("reflection past the limit: %d", status)
+	}
+
+	// A page on another site cannot make a signed-in browser change anything.
+	request, _ := http.NewRequest("POST", h.server.URL+"/api/sets", strings.NewReader(`{}`))
+	request.AddCookie(aliceCookie)
+	request.Header.Set("Origin", "https://evil.example")
+	response, _ := http.DefaultClient.Do(request)
+	if response.StatusCode != 403 {
+		t.Fatalf("cross-site request: %d", response.StatusCode)
+	}
+}
+
+func TestWantedTempoStepsTowardTheGoal(t *testing.T) {
+	cases := []struct {
+		goal    string
+		playing float64
+		want    float64
+	}{
+		{"dance", 100, 106}, {"dance", 120, 126}, {"dance", 126, 126}, {"sad", 120, 114}, {"sad", 0, 82.5},
+		{"", 118, 118}, {"make us nostalgic", 0, 0},
+	}
+	for _, c := range cases {
+		if got := library.Wanted(c.goal, c.playing); got != c.want {
+			t.Errorf("Wanted(%q, %v) = %v, want %v", c.goal, c.playing, got, c.want)
+		}
+	}
+}
