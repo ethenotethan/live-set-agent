@@ -66,6 +66,44 @@ Suno is for one person's own machine only: its terms do not allow offering it to
 The database role in `DATABASE_URL` should not be a superuser. Superusers bypass row-level security;
 the server's own sign-in queries rely on being the table owner, not on bypassing it.
 
+## Database migrations
+
+The schema's history is in `backend/internal/db/migrations/`, one numbered pair of files per change:
+`NNNNNN_name.up.sql` applies it and `NNNNNN_name.down.sql` undoes it. They are run by
+[golang-migrate](https://github.com/golang-migrate/migrate) and compiled into the server, so a release
+always carries exactly the migrations it was built with.
+
+```bash
+cd backend
+scripts/new-migration.sh add_track_ratings   # creates the next pair of files
+DATABASE_URL=... go run ./cmd/server migrate up        # apply what has not run
+DATABASE_URL=... go run ./cmd/server migrate down 1    # undo the last one
+DATABASE_URL=... go run ./cmd/server migrate version
+```
+
+How they run:
+
+- **On a deploy**, Fly runs `server migrate up` as a release step before the new version takes traffic.
+  If it fails, the release stops and the old version keeps serving.
+- **A hosted server never migrates as it starts.** It checks that the schema is exactly the one it was
+  built for and refuses to start otherwise.
+- **On your own machine** there is no release step, so the server migrates when it starts.
+- **Two releases cannot migrate at once**: the tool holds a Postgres advisory lock while it works.
+
+Rules for writing one:
+
+- Never edit a migration that has run anywhere. Fix a mistake with a new migration.
+- Wrap each file in `begin; ... commit;` so it applies whole or not at all, and keep the
+  `set local lock_timeout`, so a migration gives up instead of queueing behind a long query and
+  blocking every request behind it.
+- Write the down file and make it a true undo. The tests apply every migration, undo them all back to
+  an empty database, and apply them again.
+- Keep the running version working while a release rolls out. To rename or remove a column, add the
+  new one in one release, move the code over, and drop the old one in a later release.
+
+If a migration fails half-way outside a transaction, the schema is marked dirty and the server will
+not start. Repair it by hand, then run `migrate force <version>` to record where it now stands.
+
 ## Billing
 
 Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` and a Stripe subscription is
@@ -104,7 +142,7 @@ cd backend && go test ./...      # needs ffmpeg; starts a throwaway Postgres
 cd frontend && npm run build     # typecheck and build
 ```
 
-The backend tests cover two-user isolation at the database level, encryption of stored values,
+The backend tests cover migrations (file naming, and a full apply, undo and re-apply), two-user isolation at the database level, encryption of stored values,
 reflections, generation, the library picker, bucket storage, tempo measurement, and billing against a
 stand-in for Stripe (checkout, the portal, webhook signatures, out-of-order events).
 

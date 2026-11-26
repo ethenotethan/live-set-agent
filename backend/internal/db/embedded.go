@@ -27,7 +27,7 @@ func StartEmbedded(dir string) (string, func() error, error) {
 	listener.Close()
 
 	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).
+		Version(embeddedpostgres.V18).
 		Port(port).
 		Username("postgres").Password("postgres").Database("liveset").
 		RuntimePath(filepath.Join(abs, "runtime")).
