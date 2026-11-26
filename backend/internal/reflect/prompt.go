@@ -1,0 +1,156 @@
+// Package reflect turns a snapshot of the room (one camera frame plus what the tracker logged) into
+// a structured summary and a request for the next track. It is one bounded model call per snapshot,
+// not an agent: the steps never change, so nothing is left for a model to plan.
+package reflect
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Snapshot is everything one reflection is given.
+type Snapshot struct {
+	Frame        []byte  // a JPEG still, or nil when the camera is off
+	Window       int     // seconds the digest covers
+	Digest       string  // the tracker's log, squeezed to a line per few seconds
+	People       string  // who is tracked in the frame: id, position, activity
+	Story        string  // the running story of the session so far
+	Goal         string  // a preset name, the user's own sentence, or "" to follow the room
+	Recent       []Heard // the last tracks played, oldest first
+	Instrumental bool
+}
+
+// Heard is a track the room has already been played.
+type Heard struct {
+	Title string
+	BPM   float64
+	Key   string
+	Style string
+}
+
+// Goals are the presets; any other text is passed through as the goal.
+var Goals = map[string]string{
+	"dance": "Make us dance: get people moving. Raise the energy track by track with a driving four-on-the-floor " +
+		"pulse, a rising tempo (heading for 122-130 BPM), builds and drops, and a hook people can shout.",
+	"sad": "Make us sad: bring the room down into something tender and melancholy. Slow the tempo track by track " +
+		"(heading for 70-95 BPM), minor keys, space, fewer drums, lyrics about loss, distance and memory.",
+	"happy": "Make us happy: lift the room. Major keys, bright chords, bouncy grooves (heading for 110-124 BPM), " +
+		"warm and playful lyrics about now, together, light.",
+	"horny": "Make us horny: turn the room sultry. Slow-burning grooves (heading for 92-112 BPM), deep bass, breathy " +
+		"vocals, R&B-leaning house; lyrics flirtatious and suggestive about closeness and wanting, never explicit.",
+}
+
+// TempoRange is where each preset is heading, in BPM. The library's picker uses it too.
+var TempoRange = map[string][2]float64{"dance": {122, 130}, "sad": {70, 95}, "happy": {110, 124}, "horny": {92, 112}}
+
+const base = `You are the slow loop of a music assistant. A camera watches a space with people in it. It may be a
+packed dance floor, a house party, a few friends, a couple at home, or one person. Do not assume it is a club.
+%s Below is a digest of what a people-tracker logged over the last %d seconds,
+the tracked people in the frame right now, and your running story of the session so far.
+
+Rules:
+- Describe the scene, never identify anyone. No names, ages, ethnicity, body descriptions or attractiveness.
+- Only report what is visible. Write "unclear" instead of guessing, especially for drinks and small details.
+- Motion is 0..1 (share of a body height travelled per second, scaled). The activity labels still / moving / dancing
+  come from motion alone, so someone gesturing while they talk can be labelled "moving". Trust the frame over the label.
+- With few people in view you can see more, so say more about each: posture, what they are doing, how they relate.
+
+Tracker digest (oldest first):
+%s
+
+People tracked in this frame (id, position as x,y from 0..1 with 0,0 top-left, activity):
+%s
+
+Story so far: %s
+
+%s
+
+Reply with ONLY a JSON object, no code fence, in this shape:
+{
+ "setting": "crowd|party|small group|couple|solo|empty",
+ "place": "what kind of space it looks like, in a few words (club, living room, kitchen, rooftop, ...)",
+ "scene": "one sentence on the space right now",
+ "people": [{"id": <tracker id or null if you cannot match>, "wearing": "...", "holding": "... or 'nothing visible' or 'unclear'", "doing": "..."}],
+ "drinks": ["what people are drinking, or 'unclear'"],
+ "dress": "overall style of dress in a few words",
+ "interactions": ["up to 3 short notes on how people group and interact"],
+ "mood": "two or three words",
+ "energy": "low|medium|high",
+ "trend": "rising|steady|falling",
+ "phase": "for a dance floor: warm-up|build|peak|cool-down; otherwise a short label such as winding down, getting ready, deep in conversation",
+ "themes": ["up to 3 short themes"],
+ "story": "the story so far, updated, 2-3 sentences",
+ "goal_progress": "far|approaching|there, or null when there is no goal",
+ "move": "one sentence on how the next track pushes the room toward the goal and what changed from the last track, or null",
+ "track": {
+   "title": "short track title",
+   "style": "comma-separated style tags: genre, tempo feel, instruments, mood",
+   "description": "one paragraph telling a music generator what to make for where this space is heading next",
+   "instrumental": %t,
+   "lyrics": %s,
+   "bpm": <integer>,
+   "key": "for example A minor"
+ }
+}
+List at most 6 people. %s The music is always electronic, but fit it to the setting: a dance floor gets
+club music a DJ can mix (clean 16-bar intro and outro); a couple or a few friends talking get something that sits
+under conversation, such as downtempo, deep house or ambient, and quieter in feel the calmer the scene is.`
+
+const steer = `GOAL. You are not matching the room, you are steering it. The goal: %s
+Judge from the frame and the digest how far the room is from that goal, then write the track that moves it one step
+closer from where it is now. People follow a change they can feel but not one that jars: move the tempo 4 to 10 BPM
+toward the goal per track, never more than 12, and change key only to the same key, its relative major or minor, or
+a fifth away. If the last tracks have not moved the room (see the digest), change the approach, not just the tempo.
+When the room has reached the goal, hold it there with variety instead of pushing further.`
+
+const follow = `There is no goal: follow the room and write for where it is heading by itself.`
+
+const vary = `VARIETY. The last tracks played to the room, oldest first (the last one is what is playing now):
+%s
+The next one must differ from each of them: a new title, a new lyrical theme and hook, a tempo at least 3 BPM away
+from the last one, and at least two different style tags. Never write the same track twice.`
+
+const lyricsRule = `Write lyrics for the track from the mood, themes and story of the room, never about a person you can
+see: nothing about anyone's looks, clothes or what one individual is doing. Use section tags on their own
+lines ([Intro], [Verse], [Chorus], [Drop], [Outro]). Keep them sparse, as electronic music does: a short hook that
+repeats and at most two short verses. Always write lyrics, whatever the scene: never null, never empty, never tags
+with no words under them. At least 6 sung lines and at most 16; a calm scene gets gentler words, not fewer than 6.`
+
+// Prompt writes the instruction for one snapshot. frame says where the still is: "attached" for an
+// engine that sends the image with the message, or a file path for one that reads it from disk.
+func Prompt(s Snapshot, frame string) string {
+	look := "The camera is off, so there is no frame: judge from the tracker digest alone and write \"unclear\" for anything it cannot tell you."
+	if frame == "attached" {
+		look = "Look at the attached still frame."
+	} else if frame != "" {
+		look = "Read the still frame at " + frame + "."
+	}
+	direction := follow
+	if s.Goal != "" {
+		goal := s.Goal
+		if preset, ok := Goals[goal]; ok {
+			goal = preset
+		}
+		direction = fmt.Sprintf(steer, goal)
+	}
+	if len(s.Recent) > 0 {
+		lines := make([]string, len(s.Recent))
+		for i, heard := range s.Recent {
+			lines[i] = fmt.Sprintf(`- "%s", %.0f BPM, %s, %s`, heard.Title, heard.BPM, heard.Key, heard.Style)
+		}
+		direction += "\n\n" + fmt.Sprintf(vary, strings.Join(lines, "\n"))
+	}
+	lyricsShape, rule := `"the lyrics, with \n between lines"`, lyricsRule
+	if s.Instrumental {
+		lyricsShape, rule = "null", "The track is instrumental, with no vocals."
+	}
+	return fmt.Sprintf(base, look, s.Window, orNone(s.Digest, "(nothing logged yet)"), orNone(s.People, "(none)"),
+		orNone(s.Story, "Nothing yet; this is the first look at the room."), direction, s.Instrumental, lyricsShape, rule)
+}
+
+func orNone(text, fallback string) string {
+	if strings.TrimSpace(text) == "" {
+		return fallback
+	}
+	return text
+}

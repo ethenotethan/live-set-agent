@@ -1,13 +1,8 @@
-# Environment and model weights (ultralytics downloads yolo11s-pose.pt on first run)
-.venv/
-__pycache__/
-*.pt
+# Backend: the local database, tracks and dev encryption key
+backend/data/
+backend/.env
 
-# Everything a run produces: camera frames, per-second logs, reflections, Suno requests
-frames/
-timeline/
-requests/
-live.log
-
-# Test footage and recordings
-corpus/
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/public/mediapipe/
