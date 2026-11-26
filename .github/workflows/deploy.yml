@@ -48,3 +48,18 @@ jobs:
         if: steps.ready.outputs.go == 'true'
         working-directory: backend
         run: flyctl deploy --remote-only
+      # flyctl can report success for a machine that was stopped and never came up, so ask the
+      # running API directly. A deploy that is not serving requests is a failed deploy.
+      - name: Check the API is answering
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          app="$(sed -n 's/^app = "\(.*\)"/\1/p' backend/fly.toml)"
+          for attempt in $(seq 1 12); do
+            if curl -fsS -m 10 "https://$app.fly.dev/api/health"; then
+              echo "The API at $app.fly.dev is answering." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The deploy finished, but https://$app.fly.dev/api/health did not answer. Check \`fly logs -a $app\`: the server refuses to start when a required setting is missing." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
