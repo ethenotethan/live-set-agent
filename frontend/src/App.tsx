@@ -15,12 +15,25 @@ export function App() {
   return me.data ? <Dashboard me={me.data} /> : <SignIn google={config.data.google} dev={config.data.dev_login} />;
 }
 
+// What the server's short codes mean when a Google sign-in does not complete.
+const signInProblems: Record<string, string> = {
+  cancelled: "Sign-in was cancelled.",
+  state: "That sign-in did not start in this browser, or took too long. Try again.",
+  unverified: "That Google account has no verified email address, so it cannot be used here.",
+  unavailable: "Google sign-in is not available right now. Try again in a moment.",
+};
+const signInProblem = (() => {
+  const code = new URLSearchParams(window.location.search).get("signin");
+  return code ? signInProblems[code] ?? "Google could not confirm the sign-in. Try again." : "";
+})();
+
 function SignIn({ google, dev }: { google: boolean; dev: boolean }) {
   const devLogin = useDevLogin();
   return (
     <div className="centre">
       <h1>Live Set Agent</h1>
       <p className="muted">Turn your camera on, pick a goal, and the music moves the room toward it.</p>
+      {signInProblem && <p className="error" role="alert">{signInProblem}</p>}
       {google && <a className="button big" href="/api/auth/google/start">Sign in with Google</a>}
       {dev && <button className="big" disabled={devLogin.isPending} onClick={() => devLogin.mutate()}>Continue on this computer</button>}
       {dev && <p className="kv">Local mode: no account is needed, and everything stays on this machine.</p>}

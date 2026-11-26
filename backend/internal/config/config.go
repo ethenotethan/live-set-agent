@@ -29,7 +29,8 @@ type Config struct {
 
 	GoogleClientID     string
 	GoogleClientSecret string
-	DevLogin           bool // sign in without Google; on only when Google is not configured
+	GoogleIssuer       string // Google\'s sign-in service; only tests point it elsewhere
+	DevLogin           bool   // sign in without Google; on only when Google is not configured
 
 	Inference         string // "openai" (any OpenAI-compatible endpoint), "cli" or "auto"
 	InferenceBaseURL  string // for example https://api.example.com/v1
@@ -67,7 +68,33 @@ func envFloat(key string) float64 {
 	return value
 }
 
+// loadDotEnv reads KEY=VALUE lines from a .env file in the working directory, if there is one, so
+// secrets for local use can live in a file that git ignores instead of in shell history. Values
+// already in the environment win, and a hosted server has no such file.
+func loadDotEnv() {
+	raw, err := os.ReadFile(".env")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		key, value, found := strings.Cut(line, "=")
+		if !found || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if hash := strings.Index(value, " #"); hash >= 0 { // a trailing comment
+			value = value[:hash]
+		}
+		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		if _, set := os.LookupEnv(key); !set && value != "" {
+			os.Setenv(key, value)
+		}
+	}
+}
+
 func Load() (Config, error) {
+	loadDotEnv()
 	port := env("PORT", "8770")
 	c := Config{
 		Addr:                env("ADDR", "127.0.0.1:"+port),
@@ -77,6 +104,7 @@ func Load() (Config, error) {
 		StaticDir:           env("STATIC_DIR", "../frontend/dist"),
 		GoogleClientID:      os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret:  os.Getenv("GOOGLE_CLIENT_SECRET"),
+		GoogleIssuer:        "https://accounts.google.com",
 		Inference:           env("INFERENCE", "auto"),
 		InferenceBaseURL:    os.Getenv("INFERENCE_BASE_URL"),
 		InferenceAPIKey:     os.Getenv("INFERENCE_API_KEY"),

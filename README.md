@@ -66,6 +66,29 @@ Suno is for one person's own machine only: its terms do not allow offering it to
 The database role in `DATABASE_URL` should not be a superuser. Superusers bypass row-level security;
 the server's own sign-in queries rely on being the table owner, not on bypassing it.
 
+## Google sign-in
+
+Sign-in uses Google's standard flow (OpenID Connect, with PKCE and a nonce). The account is keyed by
+Google's permanent id for the person, never by email address, and only accounts with a verified
+email are accepted.
+
+To turn it on, create an OAuth client in the Google Cloud console:
+
+1. Open **APIs & Services → OAuth consent screen**. Choose External, give the app a name and your
+   email, and add yourself as a test user. No extra scopes are needed.
+2. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**, type **Web application**.
+3. Under **Authorized redirect URIs** add the address for each place it runs:
+   - on your machine: `http://127.0.0.1:8770/api/auth/google/callback`
+   - hosted: `https://<your-site>/api/auth/google/callback`
+4. Copy the client ID and client secret into `backend/.env` as `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET` (or set them as Fly secrets when hosted).
+
+Restart the server and the sign-in page shows "Sign in with Google". Open the site at exactly the
+address in `PUBLIC_URL` (`http://127.0.0.1:8770` by default, not `localhost`), because Google sends
+the browser back to that address and the sign-in cookie belongs to it.
+
+While the consent screen is in testing, only the test users you list can sign in.
+
 ## Database migrations
 
 The schema's history is in `backend/internal/db/migrations/`, one numbered pair of files per change:
@@ -142,7 +165,9 @@ cd backend && go test ./...      # needs ffmpeg; starts a throwaway Postgres
 cd frontend && npm run build     # typecheck and build
 ```
 
-The backend tests cover migrations (file naming, and a full apply, undo and re-apply), two-user isolation at the database level, encryption of stored values,
+The backend tests cover Google sign-in against a stand-in for Google (the full flow, and every way a
+sign-in should be refused: a forged state, a wrong code, an unverified email, and a token that is
+expired, replayed, for another app, or signed by someone else), migrations (file naming, and a full apply, undo and re-apply), two-user isolation at the database level, encryption of stored values,
 reflections, generation, the library picker, bucket storage, tempo measurement, and billing against a
 stand-in for Stripe (checkout, the portal, webhook signatures, out-of-order events).
 
