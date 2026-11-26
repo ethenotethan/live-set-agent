@@ -146,11 +146,18 @@ func Wanted(goal string, playing float64) float64 {
 // Pick chooses the next track for a set from what the library already holds: one this set has not
 // played, close to the wanted tempo, preferring tracks made for the same goal. It returns nil when
 // nothing fits, which is the cue to generate.
-func Pick(ctx context.Context, tx pgx.Tx, setID, goal string, playing float64) (*Track, error) {
+//
+// nudge is the listener's own correction, in tempo steps: above 0 for more energy, below 0 for less.
+// Tracks the listener marked "not for me" in any set are never offered to them again.
+func Pick(ctx context.Context, tx pgx.Tx, setID, goal string, playing float64, nudge int) (*Track, error) {
 	wanted := Wanted(goal, playing)
+	if wanted > 0 {
+		wanted += float64(nudge) * Step
+	}
 	track, err := scan(tx.QueryRow(ctx, `
 		select `+columns+` from tracks t
 		where not exists (select from plays p where p.set_id = $1::uuid and p.track_id = t.id)
+		  and not exists (select from plays d where d.track_id = t.id and d.feedback = -1)
 		  and ($2::float8 = 0 or abs(t.bpm - $2::float8) <= $3::float8)
 		order by (t.goal = $4::text and $4::text <> '') desc,
 		         case when $2::float8 = 0 then 0 else abs(t.bpm - $2::float8) end, t.created_at desc

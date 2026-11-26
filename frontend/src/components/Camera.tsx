@@ -1,27 +1,7 @@
 import type { Person } from "../api";
-import type { Source, Tracker } from "../tracker/useTracker";
+import type { Tracker } from "../tracker/useTracker";
 
 const colours = { dancing: "var(--ember)", moving: "var(--warn)", still: "#5d584e" } as const;
-
-export function CameraPanel({ video, overlay, tracker, source, onSource }: {
-  video: React.RefObject<HTMLVideoElement>; overlay: React.RefObject<HTMLCanvasElement>; tracker: Tracker; source: Source; onSource: (source: Source) => void;
-}) {
-  return (
-    <section>
-      <h2>Camera, with tracking drawn on</h2>
-      <div className="stage">
-        <video ref={video} playsInline muted aria-label="Live camera picture" />
-        <canvas ref={overlay} aria-hidden="true" />
-        {tracker.status !== "running" && <div className="stage-note">{tracker.status === "starting" ? "Starting the camera and loading the tracker…" : tracker.status === "error" ? tracker.error : "The camera is off."}</div>}
-      </div>
-      <p className="row">
-        <button className="plain small" onClick={() => onSource(source === "off" ? "camera" : "off")}>{source === "off" ? "Turn camera on" : "Turn camera off"}</button>
-        <label className="plain small button">Use a video file<input type="file" accept="video/*" hidden onChange={(event) => event.target.files?.[0] && onSource(event.target.files[0])} /></label>
-        <span className="kv">The picture is analysed in this browser. One still is sent with each reflection and not kept.</span>
-      </p>
-    </section>
-  );
-}
 
 export function SecondPanel({ tracker, people }: { tracker: Tracker; people: Person[] }) {
   const second = tracker.latest;

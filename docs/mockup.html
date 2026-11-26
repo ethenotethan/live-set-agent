@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product UI mockup</title>
+<style>
+  :root {
+    --bg:#12110f; --panel:#1b1a17; --raised:#24221e; --line:#33302a; --ink:#efece4; --dim:#a39e92; --faint:#6f6a60;
+    --ember:#e8683f; --ember-soft:rgba(232,104,63,.14); --ok:#7fb685; --warn:#d9a441;
+    --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#0b0a09; color:var(--ink); font:15px/1.5 -apple-system, "Geist", system-ui, sans-serif; }
+  .page { max-width:1280px; margin:0 auto; padding:40px 24px 80px; }
+  .intro h1 { font-size:26px; margin:0 0 6px; }
+  .intro p { color:var(--dim); margin:0 0 6px; max-width:760px; }
+  .note { font:12px var(--mono); color:var(--faint); }
+  .screen { margin-top:44px; }
+  .screen > h2 { font:12px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 4px; font-weight:500; }
+  .screen > p { color:var(--dim); margin:0 0 14px; max-width:760px; }
+  .frame { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--bg); box-shadow:0 20px 60px rgba(0,0,0,.45); }
+  .chrome { display:flex; align-items:center; gap:8px; padding:10px 14px; background:#191815; border-bottom:1px solid var(--line); }
+  .chrome i { width:11px; height:11px; border-radius:50%; background:#3a372f; display:block; }
+  .chrome span { margin-left:12px; font:12px var(--mono); color:var(--faint); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 12px; }
+  .view { min-height:620px; display:flex; flex-direction:column; }
+
+  /* shared pieces */
+  .top { display:flex; align-items:center; gap:14px; padding:16px 28px; border-bottom:1px solid var(--line); }
+  .brand { font-weight:700; font-size:18px; letter-spacing:-.01em; display:flex; align-items:center; gap:9px; }
+  .brand svg { color:var(--ember); }
+  .grow { flex:1; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:var(--raised); border:1px solid var(--line); display:grid; place-items:center; font-size:12px; font-weight:600; color:var(--dim); }
+  button, .btn { font:inherit; font-weight:600; text-decoration:none; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--ink); padding:9px 16px; cursor:pointer; display:inline-flex; align-items:center; gap:8px; }
+  .btn.primary, button.primary { background:var(--ember); border-color:var(--ember); color:#12110f; }
+  .btn.big, button.big { font-size:16px; padding:13px 26px; border-radius:10px; }
+  .btn.quiet, button.quiet { color:var(--dim); font-weight:500; }
+  button.round { width:46px; height:46px; padding:0; border-radius:50%; justify-content:center; }
+  button.round.main { width:60px; height:60px; background:var(--ink); color:#12110f; border-color:var(--ink); }
+  :focus-visible { outline:2px solid var(--ember); outline-offset:2px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .card h3 { font:11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 10px; font-weight:500; }
+  .kv { font:12px var(--mono); color:var(--dim); }
+  .pill { display:inline-flex; align-items:center; gap:6px; font:12px var(--mono); padding:3px 10px; border:1px solid var(--line); border-radius:20px; color:var(--dim); }
+  .pill.on { color:var(--ember); border-color:var(--ember); background:var(--ember-soft); }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); display:inline-block; }
+
+  /* 1 sign in */
+  .signin { flex:1; display:grid; grid-template-columns:1.1fr 1fr; }
+  .signin .pitch { padding:64px 56px; display:flex; flex-direction:column; justify-content:center; gap:18px; }
+  .signin h1 { font-size:44px; line-height:1.08; letter-spacing:-.02em; margin:0; }
+  .signin h1 em { font-style:normal; color:var(--ember); }
+  .signin .lede { font-size:18px; color:var(--dim); max-width:440px; margin:0; }
+  .signin ul { list-style:none; padding:0; margin:6px 0 0; display:grid; gap:10px; color:var(--dim); }
+  .signin li { display:flex; gap:10px; align-items:flex-start; }
+  .signin li svg { color:var(--ok); flex:none; margin-top:3px; }
+  .signin .side { background:radial-gradient(120% 90% at 70% 20%, rgba(232,104,63,.22), transparent 60%), var(--panel); border-left:1px solid var(--line); display:grid; place-items:center; padding:40px; }
+  .google { background:#fff; color:#1f1f1f; border-color:#fff; }
+  .legal { font-size:12px; color:var(--faint); max-width:420px; }
+
+  /* 2 goal */
+  .setup { flex:1; padding:44px 28px 36px; max-width:880px; margin:0 auto; width:100%; }
+  .setup h1 { font-size:30px; letter-spacing:-.01em; margin:0 0 6px; }
+  .setup .sub { color:var(--dim); margin:0 0 26px; }
+  .goals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .goal { text-align:left; padding:18px; border-radius:12px; border:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-start; gap:0; cursor:pointer; color:var(--ink); font-weight:500; }
+  .goal strong { display:block; font-size:17px; margin:10px 0 4px; }
+  .goal span { color:var(--dim); font-size:13px; font-weight:400; }
+  .goal svg { color:var(--dim); }
+  .goal[aria-pressed=true] { border-color:var(--ember); background:var(--ember-soft); }
+  .goal[aria-pressed=true] svg { color:var(--ember); }
+  .own { display:flex; gap:10px; margin-top:12px; }
+  .own input { flex:1; font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .own input::placeholder { color:var(--faint); }
+  .options { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:22px; }
+  .option { display:flex; gap:14px; align-items:center; }
+  .option p { margin:0; color:var(--dim); font-size:13px; }
+  .option strong { display:block; }
+  .switch { width:42px; height:24px; border-radius:20px; background:var(--ember); position:relative; flex:none; border:0; padding:0; }
+  .switch::after { content:""; position:absolute; top:3px; left:21px; width:18px; height:18px; border-radius:50%; background:#12110f; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; flex:none; }
+  .seg span { padding:6px 12px; font-size:13px; color:var(--dim); }
+  .seg span.on { background:var(--raised); color:var(--ink); }
+  .startrow { display:flex; align-items:center; gap:16px; margin-top:28px; }
+
+  /* 3 session */
+  .session { flex:1; display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:18px; padding:22px 28px 26px; }
+  .now { display:flex; flex-direction:column; padding:26px 28px; background:radial-gradient(110% 80% at 20% 0%, rgba(232,104,63,.16), transparent 60%), var(--panel); }
+  .now .goalrow { display:flex; align-items:center; gap:10px; }
+  .now h1 { font-size:40px; letter-spacing:-.02em; margin:22px 0 4px; line-height:1.1; }
+  .now .meta { color:var(--dim); }
+  .bars { flex:1; min-height:150px; display:flex; align-items:flex-end; gap:5px; margin:22px 0 18px; }
+  .bars i { flex:1; background:linear-gradient(to top, var(--ember), rgba(232,104,63,.25)); border-radius:3px 3px 0 0; animation:pulse 1.4s ease-in-out infinite alternate; transform-origin:bottom; }
+  @keyframes pulse { from { transform:scaleY(.35); } to { transform:scaleY(1); } }
+  @media (prefers-reduced-motion: reduce) { .bars i { animation:none; } }
+  .scrub { height:5px; background:var(--line); border-radius:4px; overflow:hidden; }
+  .scrub i { display:block; height:100%; width:38%; background:var(--ink); }
+  .times { display:flex; justify-content:space-between; margin-top:6px; }
+  .controls { display:flex; align-items:center; justify-content:center; gap:14px; margin-top:16px; }
+  .energy { display:flex; align-items:center; justify-content:center; gap:10px; margin-top:16px; color:var(--dim); font-size:13px; }
+  .energy button { padding:6px 12px; font-weight:500; font-size:13px; }
+  .side { display:flex; flex-direction:column; gap:14px; min-width:0; }
+  .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:4px 0 12px; }
+  .steps div { text-align:center; font:11px var(--mono); color:var(--faint); }
+  .steps div::before { content:""; display:block; height:6px; border-radius:4px; background:var(--line); margin-bottom:6px; }
+  .steps div.done::before { background:var(--ember); }
+  .steps div.here { color:var(--ember); }
+  .steps div.here::before { background:linear-gradient(90deg, var(--ember) 55%, var(--line) 55%); }
+  .saying { margin:0; font-size:15px; }
+  .saying b { color:var(--ember); font-weight:600; }
+  .spark { width:100%; height:54px; display:block; margin-top:10px; }
+  .cam { display:flex; gap:14px; align-items:center; }
+  .tile { width:112px; height:70px; border-radius:8px; background:#0c0b0a; border:1px solid var(--line); flex:none; display:grid; place-items:center; color:var(--ember); }
+  .cam p { margin:0; font-size:13px; color:var(--dim); }
+  .next { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+  .next li { display:flex; justify-content:space-between; gap:10px; }
+  .next li span:last-child { color:var(--dim); font:12px var(--mono); white-space:nowrap; }
+  .foot { display:flex; align-items:center; gap:14px; padding:12px 28px; border-top:1px solid var(--line); color:var(--dim); font-size:13px; }
+
+  /* 4 account */
+  .account { flex:1; padding:36px 28px; max-width:880px; margin:0 auto; width:100%; display:grid; gap:14px; align-content:start; }
+  .account h1 { font-size:26px; margin:0 0 8px; }
+  .plan { display:flex; align-items:center; gap:16px; }
+  .plan .price { font-size:28px; font-weight:700; letter-spacing:-.01em; }
+  .plan .price small { font-size:14px; color:var(--dim); font-weight:400; }
+  .rows { display:grid; gap:0; }
+  .rows div { display:flex; justify-content:space-between; gap:16px; padding:11px 0; border-top:1px solid var(--line); }
+  .rows div:first-child { border-top:0; }
+  .rows span:first-child { color:var(--dim); }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .stat strong { font-size:26px; display:block; letter-spacing:-.01em; }
+
+  @media (max-width: 900px) {
+    .signin, .session, .two, .options { grid-template-columns:minmax(0,1fr); }
+    .signin .side { display:none; }
+    .goals { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .signin .pitch { padding:40px 28px; }
+    .signin h1 { font-size:34px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="intro">
+    <h1>Product UI mockup</h1>
+    <p>Four screens for the browser product: sign in, pick a goal, the session, and the account page. This is a static picture with made-up data, to review the layout and the words before anything is built.</p>
+    <p class="note">"Sway" is a placeholder name. The goal presets shown are the solo ones we discussed; the code today has dance, sad, happy and horny.</p>
+  </div>
+
+  <section class="screen" aria-labelledby="s1">
+    <h2 id="s1">1 · Sign in</h2>
+    <p>One sentence on what it does, one button, and the camera promise up front, since that is the first worry.</p>
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span>sway.fm</span></div>
+      <div class="view">
+        <div class="signin">
+          <div class="pitch">
+            <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14c3-8 6 8 9 0s6 8 9 0"/></svg>Sway</div>
+            <h1>Pick a goal.<br>Let the music <em>move you there.</em></h1>
+            <p class="lede">Sway watches how you're doing through your camera and steers the music, track by track, toward focus, energy or calm.</p>
+            <div><a class="btn big google" href="#"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.5l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.500-4.800 7.200l7.600 5.900c4.400-4.100 7-10.100 7-17.600z"/><path fill="#FBBC05" d="M10.500 28.700A14.500 14.500 0 0 1 9.700 24c0-1.600.300-3.200.800-4.700l-7.900-6.100A24 24 0 0 0 0 24c0 3.900.9 7.500 2.600 10.800l7.900-6.100z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.600-5.900c-2.100 1.400-4.900 2.300-8.300 2.300-6.300 0-11.600-4.200-13.500-9.900l-7.900 6.100C6.500 42.600 14.600 48 24 48z"/></svg>Continue with Google</a></div>
+            <ul>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Your camera is read on your device. No video is recorded or uploaded.</span></li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Works with the camera off too, as a goal-driven mix.</span></li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>7 days free, then $10 a month. Cancel any time.</span></li>
+            </ul>
+            <p class="legal">By continuing you agree to the terms and the privacy policy.</p>
+          </div>
+          <div class="side" aria-hidden="true">
+            <svg width="320" height="220" viewBox="0 0 320 220" fill="none" stroke="#e8683f" stroke-linecap="round">
+              <path stroke-width="3" opacity=".9" d="M10 120c30-90 60 90 90 0s60 90 90 0 60 90 120 0"/>
+              <path stroke-width="2" opacity=".45" d="M10 140c30-60 60 60 90 0s60 60 90 0 60 60 120 0"/>
+              <path stroke-width="2" opacity=".25" d="M10 100c30-110 60 110 90 0s60 110 90 0 60 110 120 0"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" aria-labelledby="s2">
+    <h2 id="s2">2 · Pick a goal</h2>
+    <p>The only decision before music starts. Camera and vocals are the two settings worth showing here; everything else waits.</p>
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span>sway.fm/start</span></div>
+      <div class="view">
+        <div class="top"><div class="brand"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14c3-8 6 8 9 0s6 8 9 0"/></svg>Sway</div><span class="grow"></span><span class="pill"><span class="dot"></span>Trial · 6 days left</span><div class="avatar">EP</div></div>
+        <div class="setup">
+          <h1>Where do you want to end up?</h1>
+          <p class="sub">Pick a goal and press start. You can change it at any point.</p>
+          <div class="goals" role="group" aria-label="Goals">
+            <button class="goal" aria-pressed="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6" fill="currentColor"/></svg><strong>Focus</strong><span>Settle in and stay on one thing.</span></button>
+            <button class="goal" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><strong>Get moving</strong><span>Build energy, step by step.</span></button>
+            <button class="goal" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 14.500A8 8 0 1 1 9.500 4a6.500 6.500 0 0 0 10.500 10.500z"/></svg><strong>Wind down</strong><span>Slow the day to a stop.</span></button>
+            <button class="goal" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M5 19l1.500-1.500M17.500 6.500L19 5"/></svg><strong>Lift my mood</strong><span>Brighter, warmer, lighter.</span></button>
+          </div>
+          <div class="own"><input aria-label="Your own goal" placeholder="Or say it your way: get me through this inbox…"><button>Use this</button></div>
+          <div class="options">
+            <div class="card option"><button class="switch" role="switch" aria-checked="true" aria-label="Camera"></button><div><strong>Camera on</strong><p>Read on this device to steer the music. Nothing is recorded.</p></div></div>
+            <div class="card option"><div class="seg" role="group" aria-label="Vocals"><span class="on">Instrumental</span><span>With vocals</span></div><div><strong>Vocals</strong><p>Instrumental suits focus best.</p></div></div>
+          </div>
+          <div class="startrow"><button class="primary big">Start</button><span class="kv">Music begins in a few seconds.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" aria-labelledby="s3">
+    <h2 id="s3">3 · The session</h2>
+    <p>Where people spend their time. The track is the hero; the right column shows that the app is responding, which is what makes the camera feel worth allowing.</p>
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span>sway.fm/session</span></div>
+      <div class="view">
+        <div class="top"><div class="brand"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14c3-8 6 8 9 0s6 8 9 0"/></svg>Sway</div><span class="grow"></span><span class="pill"><span class="dot"></span>Trial · 6 days left</span><div class="avatar">EP</div></div>
+        <div class="session">
+          <div class="card now">
+            <div class="goalrow"><span class="pill on">Goal · Focus</span><button class="quiet" style="padding:3px 10px;font-size:13px">Change</button><span class="grow"></span><span class="kv">24:10 in</span></div>
+            <h1>Low Tide</h1>
+            <div class="meta">Downtempo, warm pads, soft kick · 84 BPM · A minor</div>
+            <div class="bars" aria-hidden="true"></div>
+            <div class="scrub" role="progressbar" aria-label="Track position" aria-valuenow="38" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+            <div class="times kv"><span>1:21</span><span>3:34</span></div>
+            <div class="controls">
+              <button class="round" aria-label="Not for me"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V3H7.500a2 2 0 0 0-1.900 1.400L3 13a2 2 0 0 0 2 2.500h5l-1 4a2 2 0 0 0 2 2.500l4-8zM17 14h3a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-3"/></svg></button>
+              <button class="round main" aria-label="Pause"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+              <button class="round" aria-label="Skip to the next track"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 5l10 7-10 7V5z"/><rect x="17" y="5" width="2.500" height="14" rx="1"/></svg></button>
+              <button class="round" aria-label="More like this"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v11h9.500a2 2 0 0 0 1.900-1.400L21 11a2 2 0 0 0-2-2.500h-5l1-4a2 2 0 0 0-2-2.500l-4 8zM7 10H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/></svg></button>
+            </div>
+            <div class="energy"><button>Less energy</button><span>Nudge it yourself</span><button>More energy</button></div>
+          </div>
+          <div class="side">
+            <div class="card">
+              <h3>How it's going</h3>
+              <div class="steps"><div class="done">Far</div><div class="here">Getting there</div><div>There</div></div>
+              <p class="saying">You've been still for <b>8 minutes</b>. Easing the tempo down from 92 to 84 to help you stay there.</p>
+              <svg class="spark" viewBox="0 0 300 54" preserveAspectRatio="none" role="img" aria-label="Movement over the last 20 minutes, falling steadily">
+                <polyline fill="none" stroke="#e8683f" stroke-width="2" vector-effect="non-scaling-stroke" points="0,12 20,9 40,16 60,11 80,20 100,17 120,26 140,24 160,33 180,31 200,39 220,41 240,44 260,46 280,45 300,47"/>
+                <line x1="0" y1="53" x2="300" y2="53" stroke="#33302a"/>
+              </svg>
+              <div class="kv" style="display:flex;justify-content:space-between"><span>20 min ago</span><span>movement</span><span>now</span></div>
+            </div>
+            <div class="card">
+              <h3>Camera</h3>
+              <div class="cam">
+                <div class="tile" aria-hidden="true"><svg width="44" height="50" viewBox="0 0 44 50" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"><circle cx="22" cy="8" r="5"/><path d="M22 13v16M22 18l-10 8M22 18l10 8M22 29l-7 16M22 29l7 16"/></svg></div>
+                <div><p><span class="dot"></span> <strong style="color:var(--ink)">On</strong> · read on this device</p><p>Nothing is recorded. A stick figure is all that is kept, and only for this session.</p><button class="quiet" style="padding:4px 0;border:0;font-size:13px;color:var(--ember)">Turn camera off</button></div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Up next</h3>
+              <ul class="next">
+                <li><span>Paper Lanterns</span><span>80 BPM · from the library</span></li>
+                <li><span>Still Water</span><span>being made…</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <div class="foot"><span>Session 24:10</span><span>·</span><span>6 tracks played</span><span class="grow"></span><button>End session</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" aria-labelledby="s4">
+    <h2 id="s4">4 · Account</h2>
+    <p>Plan, usage and the privacy controls in one place. Changing the card or cancelling happens on Stripe's page.</p>
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span>sway.fm/account</span></div>
+      <div class="view">
+        <div class="top"><div class="brand"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14c3-8 6 8 9 0s6 8 9 0"/></svg>Sway</div><span class="grow"></span><div class="avatar">EP</div></div>
+        <div class="account">
+          <h1>Account</h1>
+          <div class="card plan"><div class="grow"><h3>Plan</h3><div class="price">$10 <small>a month</small></div><div class="kv" style="margin-top:6px">Free trial ends 3 December · then renews monthly</div></div><button>Manage subscription</button></div>
+          <div class="two">
+            <div class="card stat"><h3>This month</h3><strong>14 h 20 m</strong><span class="kv">listened across 19 sessions</span></div>
+            <div class="card stat"><h3>Most used goal</h3><strong>Focus</strong><span class="kv">reached in 12 of 15 sessions</span></div>
+          </div>
+          <div class="card">
+            <h3>Your data</h3>
+            <div class="rows">
+              <div><span>Signed in as</span><span>ethen@example.com</span></div>
+              <div><span>Camera video</span><span>Never stored</span></div>
+              <div><span>Session history</span><button class="quiet" style="padding:0;border:0;color:var(--ember)">Download</button></div>
+              <div><span>Delete account and all data</span><button class="quiet" style="padding:0;border:0;color:#ff7a6b">Delete…</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+<script>
+  // Fill the equaliser with bars of varied height and timing.
+  const bars = document.querySelector(".bars");
+  for (let i = 0; i < 44; i++) {
+    const bar = document.createElement("i");
+    bar.style.height = 25 + Math.round(70 * Math.abs(Math.sin(i * 0.47) * Math.cos(i * 0.19))) + "%";
+    bar.style.animationDelay = (-i * 0.09).toFixed(2) + "s";
+    bar.style.animationDuration = (1.1 + (i % 5) * 0.14).toFixed(2) + "s";
+    bars.appendChild(bar);
+  }
+  // Goal cards behave like a single choice.
+  document.querySelectorAll(".goal").forEach((goal) => goal.addEventListener("click", () =>
+    document.querySelectorAll(".goal").forEach((other) => other.setAttribute("aria-pressed", String(other === goal)))));
+</script>
+</body>
+</html>

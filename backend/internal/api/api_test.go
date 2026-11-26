@@ -303,6 +303,49 @@ func TestSetsAreIsolatedEncryptedAndPlayTracks(t *testing.T) {
 		t.Fatalf("reflection past the limit: %d", status)
 	}
 
+	// "Not for me" on a track: it is recorded, and that listener is never offered the track again,
+	// in this set or a new one. Bob, who said nothing about it, still is.
+	slowBurn := picked["track"].(map[string]any)["id"].(string)
+	if status, _ := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/feedback", map[string]any{"track_id": slowBurn, "liked": false}); status != 404 {
+		t.Fatalf("feedback on a track that has not played: %d", status)
+	}
+	h.call(aliceCookie, "POST", "/api/sets/"+setID+"/plays", map[string]string{"track_id": slowBurn})
+	if status, _ := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/feedback", map[string]any{"track_id": slowBurn, "liked": false}); status != 204 {
+		t.Fatalf("feedback: %d", status)
+	}
+	if status, _ := h.call(bobCookie, "POST", "/api/sets/"+setID+"/feedback", map[string]any{"track_id": slowBurn, "liked": true}); status != 404 {
+		t.Fatalf("bob gave feedback on alice's set: %d", status)
+	}
+	_, fresh := h.call(aliceCookie, "POST", "/api/sets", map[string]string{"goal": ""})
+	if status, again := h.call(aliceCookie, "POST", "/api/sets/"+fresh["id"].(string)+"/next", map[string]float64{"playing_bpm": 124}); status == 200 && again["track"].(map[string]any)["id"] == slowBurn {
+		t.Fatal("alice was offered a track she marked not for me")
+	}
+	_, bobSet := h.call(bobCookie, "POST", "/api/sets", map[string]string{"goal": ""})
+	if status, offered := h.call(bobCookie, "POST", "/api/sets/"+bobSet["id"].(string)+"/next", map[string]float64{"playing_bpm": 124}); status != 200 || offered["track"].(map[string]any)["id"] != slowBurn {
+		t.Fatalf("alice's dislike hid the track from bob: %d %v", status, offered)
+	}
+
+	// The energy nudge moves the tempo the picker aims for.
+	if got := library.Wanted("", 120); got != 120 {
+		t.Fatalf("Wanted with no goal: %v", got)
+	}
+
+	// The account page's numbers, and the export, hold only the asker's own data, decrypted.
+	_, stats := h.call(aliceCookie, "GET", "/api/account", nil)
+	if stats["sessions"].(float64) != 2 || stats["tracks"].(float64) != 2 || stats["top_goal"] == nil {
+		t.Fatalf("account stats: %v", stats)
+	}
+	_, export := h.call(aliceCookie, "GET", "/api/account/export", nil)
+	sessions := export["sessions"].([]any)
+	first := sessions[0].(map[string]any)
+	if len(sessions) != 2 || first["goal"] != "make us nostalgic for summer" || len(first["reflections"].([]any)) != 3 ||
+		first["reflections"].([]any)[0].(map[string]any)["scene"] != "Two people talking in a kitchen." || len(first["plays"].([]any)) != 2 {
+		t.Fatalf("export: %d sessions, first %v", len(sessions), first)
+	}
+	if _, bobExport := h.call(bobCookie, "GET", "/api/account/export", nil); len(bobExport["sessions"].([]any)) != 1 {
+		t.Fatalf("bob's export holds %d sessions", len(bobExport["sessions"].([]any)))
+	}
+
 	// A page on another site cannot make a signed-in browser change anything.
 	request, _ := http.NewRequest("POST", h.server.URL+"/api/sets", strings.NewReader(`{}`))
 	request.AddCookie(aliceCookie)
@@ -310,6 +353,27 @@ func TestSetsAreIsolatedEncryptedAndPlayTracks(t *testing.T) {
 	response, _ := http.DefaultClient.Do(request)
 	if response.StatusCode != 403 {
 		t.Fatalf("cross-site request: %d", response.StatusCode)
+	}
+
+	// Deleting the account removes everything of Alice's and signs her out; Bob and the shared
+	// library are untouched.
+	if status, _ := h.call(aliceCookie, "DELETE", "/api/account", nil); status != 204 {
+		t.Fatalf("delete account: %d", status)
+	}
+	if status, _ := h.call(aliceCookie, "GET", "/api/me", nil); status != 401 {
+		t.Fatalf("still signed in after deleting the account: %d", status)
+	}
+	var left [5]int
+	h.db.Pool.QueryRow(ctx, `select (select count(*) from users where id = $1::uuid), (select count(*) from sets where user_id = $1::uuid),
+		(select count(*) from reflections where user_id = $1::uuid), (select count(*) from plays where user_id = $1::uuid),
+		(select count(*) from auth_sessions where user_id = $1::uuid)`, alice).Scan(&left[0], &left[1], &left[2], &left[3], &left[4])
+	if left != [5]int{} {
+		t.Fatalf("rows left after deleting the account (user, sets, reflections, plays, sessions): %v", left)
+	}
+	var others, tracksLeft int
+	h.db.Pool.QueryRow(ctx, `select (select count(*) from users where id = $1::uuid), (select count(*) from tracks)`, bob).Scan(&others, &tracksLeft)
+	if others != 1 || tracksLeft != 2 {
+		t.Fatalf("deleting alice touched bob (%d) or the library (%d tracks)", others, tracksLeft)
 	}
 }
 

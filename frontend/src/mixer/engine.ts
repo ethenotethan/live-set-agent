@@ -33,7 +33,10 @@ export interface DeckView {
   left: number; // seconds of real time until it ends
 }
 
-export interface MixerView { decks: [DeckView, DeckView]; cross: number; busy: boolean; note: string; liveTrackId: string | null }
+export interface MixerView {
+  decks: [DeckView, DeckView]; cross: number; busy: boolean; note: string; paused: boolean;
+  liveTrackId: string | null; liveTrack: LibraryTrack | null; live: DeckView | null;
+}
 
 export interface MixPlan { matched: boolean; rate: number; wait: number; fade: number; startAt: number; offset: number }
 
@@ -47,6 +50,7 @@ export class Mixer {
   private cross = 0;
   private fade: { from: number; to: number; at: number; seconds: number } | null = null;
   private busy = false;
+  private paused = false;
   private note = "";
   private listeners = new Set<() => void>();
   private view: MixerView;
@@ -79,8 +83,20 @@ export class Mixer {
       }
       this.setCross(this.cross);
     }
-    if (this.ctx.state === "suspended") void this.ctx.resume();
+    if (this.ctx.state === "suspended" && !this.paused) void this.ctx.resume();
     return this.ctx;
+  }
+  /** Hold everything where it is: both decks, any crossfade in progress, and the clock they run on. */
+  pause() {
+    if (!this.ctx) return;
+    this.paused = true;
+    void this.ctx.suspend();
+    this.publish();
+  }
+  resume() {
+    this.paused = false;
+    void this.ctx?.resume();
+    this.publish();
   }
   /** The final output node, for tests that want to listen in. */
   get output(): GainNode | null { return this.master; }
@@ -165,6 +181,7 @@ export class Mixer {
   }
   stopAll() {
     this.decks.forEach((deck) => this.stop(deck));
+    if (this.paused) this.resume();
     this.note = "Stopped.";
     this.publish();
   }
@@ -178,7 +195,7 @@ export class Mixer {
 
   /** True when the next track should be brought in: nothing is playing, or the playing track is near its end. */
   wantsNext(): boolean {
-    if (this.busy || this.fade) return false;
+    if (this.busy || this.fade || this.paused) return false;
     if (!this.ctx) return true;
     const live = this.live();
     if (!live) return true;
@@ -262,8 +279,9 @@ export class Mixer {
       return { title: deck.track?.title ?? "", playing: deck.playing, live: deck === live, rate, position, duration,
         bpm: deck.track?.bpm ? deck.track.bpm * rate : null, left: deck.playing ? (duration - position) / rate : 0 };
     };
-    return { decks: [deckView(this.decks[0]), deckView(this.decks[1])], cross: this.ctx ? this.crossNow() : this.cross,
-      busy: this.busy, note: this.note, liveTrackId: live?.track?.id ?? null };
+    const decks: [DeckView, DeckView] = [deckView(this.decks[0]), deckView(this.decks[1])];
+    return { decks, cross: this.ctx ? this.crossNow() : this.cross, busy: this.busy, note: this.note, paused: this.paused,
+      liveTrackId: live?.track?.id ?? null, liveTrack: live?.track ?? null, live: live ? decks[live.i] : null };
   }
 
   /** For tests: where each playing deck is within its beat, 0..1. Matched decks report the same number. */

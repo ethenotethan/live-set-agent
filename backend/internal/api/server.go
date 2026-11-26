@@ -63,6 +63,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sets/{id}/reflections", user(s.reflect))
 	mux.Handle("POST /api/sets/{id}/next", user(s.next))
 	mux.Handle("POST /api/sets/{id}/plays", user(s.played))
+	mux.Handle("POST /api/sets/{id}/feedback", user(s.feedback))
+
+	mux.Handle("GET /api/account", user(s.account))
+	mux.Handle("GET /api/account/export", user(s.export))
+	mux.Handle("DELETE /api/account", user(s.deleteAccount))
 
 	mux.Handle("POST /api/billing/checkout", user(s.checkout))
 	mux.Handle("POST /api/billing/portal", user(s.portal))
@@ -111,7 +116,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		"provider":  name(s.Provider, s.Provider == nil),
 		"uploads":   s.Cfg.DevLogin,
 		"billing":   s.Billing != nil,
-		"goals":     []string{"dance", "sad", "happy", "horny"},
+		"goals":     reflect.Offered,
 	})
 }
 

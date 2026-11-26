@@ -6,7 +6,7 @@ export type Source = "off" | "camera" | File;
 export type TrackerStatus = "off" | "starting" | "running" | "error";
 
 const ANALYSED_PER_SECOND = 8;
-const KEPT_SECONDS = 600;
+const KEPT_SECONDS = 1200; // twenty minutes
 const MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 // Lines of the stick figure drawn over each person.
 const BONES: [number, number][] = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];

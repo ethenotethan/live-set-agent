@@ -235,6 +235,7 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		People       string `json:"people"`
 		Window       int    `json:"window"`
 		Instrumental bool   `json:"instrumental"`
+		Nudge        int    `json:"nudge"`
 	}
 	if !read(w, r, 3<<20, &body) {
 		return
@@ -256,7 +257,7 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.reflecting, setID); s.mu.Unlock() }()
 
 	snapshot := reflect.Snapshot{Frame: frame, Digest: clip(body.Digest, 6000), People: clip(body.People, 2000),
-		Window: body.Window, Instrumental: body.Instrumental}
+		Window: body.Window, Instrumental: body.Instrumental, Nudge: clamp(body.Nudge, -2, 2)}
 	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		if err := s.subscribed(ctx, tx); err != nil { // a subscription that lapsed mid-set stops the paid work
 			return err
@@ -362,6 +363,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	ctx, userID, setID := r.Context(), auth.UserID(r.Context()), r.PathValue("id")
 	var body struct {
 		PlayingBPM float64 `json:"playing_bpm"`
+		Nudge      int     `json:"nudge"`
 	}
 	if !read(w, r, 4<<10, &body) {
 		return
@@ -396,7 +398,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		goal = current.Goal
-		if picked, err = library.Pick(ctx, tx, setID, goal, body.PlayingBPM); err != nil || picked != nil {
+		if picked, err = library.Pick(ctx, tx, setID, goal, body.PlayingBPM, clamp(body.Nudge, -2, 2)); err != nil || picked != nil {
 			return err
 		}
 		if s.Provider == nil {
@@ -526,6 +528,41 @@ func (s *Server) played(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// feedback records what the listener thought of a track this set played: liked, or not for them.
+func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var body struct {
+		TrackID string `json:"track_id"`
+		Liked   bool   `json:"liked"`
+	}
+	if !read(w, r, 4<<10, &body) {
+		return
+	}
+	value := -1
+	if body.Liked {
+		value = 1
+	}
+	err := s.DB.WithUser(ctx, auth.UserID(ctx), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `update plays set feedback = $3 where id = (
+			select id from plays where set_id = $1::uuid and track_id = $2::uuid order by started_at desc limit 1)`, r.PathValue("id"), body.TrackID, value)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "That track has not played in this set.")
+		return
+	}
+	if err != nil {
+		broken(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func clamp(value, low, high int) int { return max(low, min(high, value)) }
 
 func clip(text string, most int) string {
 	text = strings.TrimSpace(text)

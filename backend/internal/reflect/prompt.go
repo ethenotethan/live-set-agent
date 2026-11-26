@@ -17,6 +17,7 @@ type Snapshot struct {
 	Story        string  // the running story of the session so far
 	Goal         string  // a preset name, the user's own sentence, or "" to follow the room
 	Recent       []Heard // the last tracks played, oldest first
+	Nudge        int     // the listener's own correction: above 0 asks for more energy, below 0 for less
 	Instrumental bool
 }
 
@@ -28,8 +29,17 @@ type Heard struct {
 	Style string
 }
 
-// Goals are the presets; any other text is passed through as the goal.
+// Goals are the presets; any other text is passed through as the goal. The first four are the ones
+// the app offers; the rest are kept for sets started before they were replaced.
 var Goals = map[string]string{
+	"focus": "Help me focus: settle into steady concentration and stay there. Even, unhurried grooves with no sudden " +
+		"changes (heading for 70-90 BPM), soft drums, warm pads, nothing that asks for attention; few words or none.",
+	"move": "Get me moving: build physical energy track by track. A driving pulse, a rising tempo (heading for " +
+		"120-132 BPM), bright builds and a hook to move to.",
+	"unwind": "Wind me down: slow the day to a stop. Lower the tempo track by track (heading for 60-80 BPM), fewer " +
+		"drums, long soft sounds, space between notes; gentle words or none.",
+	"lift": "Lift my mood: make it brighter, warmer and lighter. Major keys, bouncy grooves (heading for 100-118 BPM), " +
+		"playful melodies, warm words about now and what is good.",
 	"dance": "Make us dance: get people moving. Raise the energy track by track with a driving four-on-the-floor " +
 		"pulse, a rising tempo (heading for 122-130 BPM), builds and drops, and a hook people can shout.",
 	"sad": "Make us sad: bring the room down into something tender and melancholy. Slow the tempo track by track " +
@@ -41,7 +51,11 @@ var Goals = map[string]string{
 }
 
 // TempoRange is where each preset is heading, in BPM. The library's picker uses it too.
-var TempoRange = map[string][2]float64{"dance": {122, 130}, "sad": {70, 95}, "happy": {110, 124}, "horny": {92, 112}}
+var TempoRange = map[string][2]float64{"focus": {70, 90}, "move": {120, 132}, "unwind": {60, 80}, "lift": {100, 118},
+	"dance": {122, 130}, "sad": {70, 95}, "happy": {110, 124}, "horny": {92, 112}}
+
+// Offered is the list of presets the app shows, in order.
+var Offered = []string{"focus", "move", "unwind", "lift"}
 
 const base = `You are the slow loop of a music assistant. A camera watches a space with people in it. It may be a
 packed dance floor, a house party, a few friends, a couple at home, or one person. Do not assume it is a club.
@@ -139,6 +153,11 @@ func Prompt(s Snapshot, frame string) string {
 			lines[i] = fmt.Sprintf(`- "%s", %.0f BPM, %s, %s`, heard.Title, heard.BPM, heard.Key, heard.Style)
 		}
 		direction += "\n\n" + fmt.Sprintf(vary, strings.Join(lines, "\n"))
+	}
+	if s.Nudge > 0 {
+		direction += "\n\nThe listener has asked for more energy than the last track had: make the next one clearly more driving."
+	} else if s.Nudge < 0 {
+		direction += "\n\nThe listener has asked for less energy than the last track had: make the next one clearly calmer."
 	}
 	lyricsShape, rule := `"the lyrics, with \n between lines"`, lyricsRule
 	if s.Instrumental {
