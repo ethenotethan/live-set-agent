@@ -23,8 +23,12 @@ make us happy, or any sentence you type.
    the last check-in asked for. The rest are ranked on energy, goal, mood, vocals and tempo, and the
    best one plays. Only when nothing is left does it ask a music provider to make the requested track,
    which then joins the library for everyone.
-4. **The mixer brings it in.** Each track's tempo and beat are measured from the audio. The next track is
-   matched to the one playing, started on its beat, crossfaded over 32 beats, then eased back to its own tempo.
+4. **The mixer brings it in.** Each track's tempo and beat are measured from the audio, and every track
+   is brought to the same loudness. When the tempos are within 6%, the next track is *blended*: matched
+   to the one playing, started on its beat with its bass turned down, the bass swapped from the old
+   track to the new half-way through, and the old track thinned out as it fades over 32 beats; the new
+   one then eases back to its own tempo. When the tempos are further apart, the old track is *echoed
+   out*: its last two beats repeat and thin into a fading tail, and the new track drops in on the beat.
 
 ## The screens
 
