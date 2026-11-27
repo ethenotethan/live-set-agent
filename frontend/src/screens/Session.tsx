@@ -109,6 +109,13 @@ export function Session({ set, current, config, prefs, onPrefs }: {
             <span role="status">{energyWords[nudge + 2] ? `Asking for ${energyWords[nudge + 2]}` : "Nudge it yourself"}</span>
             <button disabled={nudge >= 2} onClick={() => setNudge(nudge + 1)}>More energy</button>
           </div>
+          <div className="energy">
+            <div className="seg" role="group" aria-label="Vocals">
+              <button className={prefs.instrumental ? "on" : ""} aria-pressed={prefs.instrumental} onClick={() => onPrefs({ instrumental: true })}>Instrumental</button>
+              <button className={prefs.instrumental ? "" : "on"} aria-pressed={!prefs.instrumental} onClick={() => onPrefs({ instrumental: false })}>With vocals</button>
+            </div>
+            <span>{prefs.instrumental ? "New tracks are made without singing." : "New tracks are made with lyrics and singing."}</span>
+          </div>
         </div>
 
         <div className="side">
