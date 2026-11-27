@@ -68,7 +68,8 @@ func TestBestKeepsToTheKindOfMusicAskedFor(t *testing.T) {
 	}
 	library := []Track{kind("Techno", "techno", "driving, dark"), kind("Trio", "jazz", "piano trio, brushed drums"),
 		kind("Beat tape", "lo-fi hip-hop", "dusty drums"), kind("Unlabelled", "", "")}
-	cases := map[string]string{"jazz": "Trio", "Lo-Fi": "Beat tape", "hip hop": "Beat tape", "piano": "Trio", "": "Techno"}
+	cases := map[string]string{"jazz": "Trio", "Lo-Fi": "Beat tape", "lofi": "Beat tape", "hip hop": "Beat tape", "hiphop": "Beat tape",
+		"piano trio": "Trio", "country, jazz": "Trio", "": "Techno"}
 	for asked, want := range cases {
 		if got := title((Want{Instrumental: true, Genre: asked}).Best(library, 120)); got != want {
 			t.Errorf("asked for %q: picked %q, want %q", asked, got, want)
@@ -81,6 +82,27 @@ func TestBestKeepsToTheKindOfMusicAskedFor(t *testing.T) {
 	// And with no unlabelled track either, nothing fits, which sends the server to generate.
 	if got := (Want{Genre: "country"}).Best(library[:3], 120); got != nil {
 		t.Errorf("asked for country: picked %q from a library with none", got.Title)
+	}
+}
+
+func TestOfKindMatchesWholePhrases(t *testing.T) {
+	cases := []struct {
+		asked, description string
+		want               float64
+	}{
+		{"hip hop", "lo-fi jazz, trip-hop influenced, muted trumpet", 0}, // shares the word "hop", and is not hip hop
+		{"hip hop", "boom bap hip-hop, dusty drums", 1},
+		{"Hip-Hop", "hiphop soul", 1},
+		{"jazz", "lo-fi jazz, trip-hop influenced", 1},
+		{"rock", "rockabilly", 0},
+		{"house, techno", "deep house, warm pads", 0.5},
+		{"", "anything", 0},
+		{" , ", "anything", 0},
+	}
+	for _, c := range cases {
+		if got := OfKind(c.asked, c.description); got != c.want {
+			t.Errorf("OfKind(%q, %q) = %v, want %v", c.asked, c.description, got, c.want)
+		}
 	}
 }
 

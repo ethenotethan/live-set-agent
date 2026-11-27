@@ -121,7 +121,10 @@ const anyGenre = `GENRE. Any kind of music is open to you: electronic, hip-hop, 
 and everything between. Choose what serves the goal and the scene, not what the last track was. Change genre between
 tracks when a change would move the room, and say in "move" why you did; hold a genre when it is working.`
 
-const askedGenre = `GENRE. The listener asked for this kind of music: "%s". Stay within it, and find variety inside it.`
+const askedGenre = `GENRE. The listener chose the kind of music: "%s". This is not a suggestion. The track must be that
+kind of music: put it in "genre", and make it the first tag in "style". The goal and the scene decide the tempo, the
+energy and the mood of the track within that genre; they never change the genre. Find variety inside it instead: a
+different sub-style, different instruments, a different feel.`
 
 const personalRule = `The listener has asked for a song about themselves and this moment, and has agreed to be
 described. For the lyrics only, this replaces the rule above against describing people. When one person is in view,

@@ -492,14 +492,14 @@ func TestASongAboutTheListenerIsMadeFreshAndStaysPrivate(t *testing.T) {
 	if !asked.Personal || asked.Genre != "soul" {
 		t.Fatalf("the engine was asked for %+v", asked)
 	}
-	status, pending := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true, "instrumental": true})
+	status, pending := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true, "instrumental": true, "genre": "soul"})
 	if status != 202 {
 		t.Fatalf("personal song: %d %v", status, pending)
 	}
 	var track map[string]any
 	for i := 0; i < 100 && track == nil; i++ {
 		time.Sleep(100 * time.Millisecond)
-		if status, got := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true}); status == 200 {
+		if status, got := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true, "genre": "soul"}); status == 200 {
 			track = got["track"].(map[string]any)
 		}
 	}
@@ -569,5 +569,44 @@ func TestASongAboutTheListenerIsMadeFreshAndStaysPrivate(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "row-level security") {
 		t.Fatalf("bob added a track private to alice: %v", err)
+	}
+}
+
+func TestAChangeOfGenreIsNotAnsweredWithAnOldRequest(t *testing.T) {
+	h := start(t, nil)
+	_, cookie := h.user("alice")
+	_, set := h.call(cookie, "POST", "/api/sets", map[string]string{"goal": "focus"})
+	id := set["id"].(string)
+
+	// A check-in written while the genre was open.
+	h.call(cookie, "POST", "/api/sets/"+id+"/reflections", map[string]any{"digest": "x"})
+	// The listener then asks for hip hop. The old check-in asks for the wrong track, so nothing is
+	// generated from it; the server asks for a new one instead.
+	if status, need := h.call(cookie, "POST", "/api/sets/"+id+"/next", map[string]any{"genre": "hip hop"}); status != 409 || need["need"] != "reflection" {
+		t.Fatalf("next after a change of genre: %d %v", status, need)
+	}
+	if len(h.music.asked) != 0 {
+		t.Fatal("a track was generated from a check-in written before the genre changed")
+	}
+	// The same holds for a change of goal.
+	h.call(cookie, "PATCH", "/api/sets/"+id, map[string]string{"goal": "move"})
+	if status, need := h.call(cookie, "POST", "/api/sets/"+id+"/next", nil); status != 409 || need["need"] != "reflection" {
+		t.Fatalf("next after a change of goal: %d %v", status, need)
+	}
+
+	// A check-in written for hip hop is used, and the generator is told hip hop first, even though
+	// this check-in strayed and asked for tech house.
+	h.call(cookie, "POST", "/api/sets/"+id+"/reflections", map[string]any{"digest": "x", "genre": "hip hop"})
+	if h.engine.seen[len(h.engine.seen)-1].Genre != "hip hop" {
+		t.Fatalf("the engine was not told the genre: %+v", h.engine.seen[len(h.engine.seen)-1])
+	}
+	if status, _ := h.call(cookie, "POST", "/api/sets/"+id+"/next", map[string]any{"genre": "hip hop"}); status != 202 {
+		t.Fatalf("next with a matching check-in: %d", status)
+	}
+	for i := 0; i < 50 && len(h.music.asked) == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(h.music.asked) != 1 || !strings.HasPrefix(h.music.asked[0].Style, "hip hop, ") {
+		t.Fatalf("the generator was asked for %+v", h.music.asked)
 	}
 }

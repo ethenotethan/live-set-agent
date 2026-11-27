@@ -24,7 +24,7 @@ func TestPromptFollowsTheListenersChoices(t *testing.T) {
 	}
 
 	jazz := Prompt(Snapshot{Genre: `late-night "jazz"`}, "")
-	if !has(jazz, `The listener asked for this kind of music: "late-night 'jazz'"`) || strings.Contains(jazz, "Any kind of music is open") {
+	if !has(jazz, `The listener chose the kind of music: "late-night 'jazz'"`, "never change the genre") || strings.Contains(jazz, "Any kind of music is open") {
 		t.Error("a genre the listener asked for should be passed on, with its quotes made safe")
 	}
 

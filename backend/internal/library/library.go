@@ -194,7 +194,7 @@ func (w Want) fits(t Track) bool {
 	}
 	// A listener who named a kind of music is not given another kind. A track that says nothing
 	// about what it is cannot be judged, so it is let through.
-	if kind := t.Genre + " " + t.Style; w.Genre != "" && strings.TrimSpace(kind) != "" && shared(w.Genre, kind) == 0 {
+	if kind := t.Genre + " " + t.Style; w.Genre != "" && strings.TrimSpace(kind) != "" && OfKind(w.Genre, kind) == 0 {
 		return false
 	}
 	return true
@@ -216,7 +216,7 @@ func (w Want) score(t Track, wantedBPM float64) float64 {
 		}
 	}
 	score += 2 * shared(w.Mood, t.Mood)
-	score += 3 * shared(w.Genre, t.Genre+" "+t.Style)
+	score += 3 * OfKind(w.Genre, t.Genre+" "+t.Style)
 	if t.Instrumental != nil && *t.Instrumental == w.Instrumental {
 		score++
 	}
@@ -244,6 +244,48 @@ func shared(wanted, have string) float64 {
 		}
 	}
 	return float64(matches) / float64(len(words))
+}
+
+// OfKind says how much of the kind of music a listener asked for a track is: the share, 0 to 1, of the
+// kinds they named (separated by commas) that appear in the track's own description as a whole phrase.
+// Whole phrases matter: someone who asks for "hip hop" has not asked for "trip-hop", though the two
+// share a word.
+func OfKind(asked, description string) float64 {
+	have := split(description)
+	named, found := 0, 0
+	for _, kind := range strings.Split(asked, ",") {
+		words := split(kind)
+		if len(words) == 0 {
+			continue
+		}
+		named++
+		if containsWord(have, strings.Join(words, "")) {
+			found++
+		}
+	}
+	if named == 0 {
+		return 0
+	}
+	return float64(found) / float64(named)
+}
+
+// containsWord reports whether joined, a phrase with its spaces removed, appears as one whole word or
+// as consecutive whole words: "hiphop" is found in ["lo", "fi", "hip", "hop"] and in ["hiphop", "soul"],
+// and not in ["trip", "hop"].
+func containsWord(words []string, joined string) bool {
+	for start := range words {
+		run := ""
+		for _, word := range words[start:] {
+			run += word
+			if run == joined {
+				return true
+			}
+			if len(run) >= len(joined) {
+				break
+			}
+		}
+	}
+	return false
 }
 
 // split breaks a label into lower-case words, treating commas, slashes and hyphens as spaces, so
