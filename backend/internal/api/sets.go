@@ -362,8 +362,9 @@ func (s *Server) recentlyHeard(ctx context.Context, tx pgx.Tx, setID string) ([]
 func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	ctx, userID, setID := r.Context(), auth.UserID(r.Context()), r.PathValue("id")
 	var body struct {
-		PlayingBPM float64 `json:"playing_bpm"`
-		Nudge      int     `json:"nudge"`
+		PlayingBPM   float64 `json:"playing_bpm"`
+		Nudge        int     `json:"nudge"`
+		Instrumental bool    `json:"instrumental"`
 	}
 	if !read(w, r, 4<<10, &body) {
 		return
@@ -398,7 +399,16 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		goal = current.Goal
-		if picked, err = library.Pick(ctx, tx, setID, goal, body.PlayingBPM, clamp(body.Nudge, -2, 2)); err != nil || picked != nil {
+		// The last check-in says what the next track should be like, whether or not it gets generated.
+		want := library.Want{Goal: goal, Playing: body.PlayingBPM, Nudge: clamp(body.Nudge, -2, 2), Instrumental: body.Instrumental}
+		asked, err := s.latestReflection(ctx, tx, setID, false)
+		if err != nil {
+			return err
+		}
+		if asked != nil {
+			want.Energy, want.Mood = character(asked)
+		}
+		if picked, err = library.Pick(ctx, tx, setID, want); err != nil || picked != nil {
 			return err
 		}
 		if s.Provider == nil {
@@ -427,6 +437,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		request["id"] = reflection["id"]
+		request["energy"], request["mood"] = character(reflection)
 		// Marked as used before the call, so a failure cannot turn into a loop that keeps paying.
 		_, err = tx.Exec(ctx, `update reflections set used_at = now() where id = $1::uuid`, reflection["id"])
 		return err
@@ -454,18 +465,19 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	text := func(key string) string { value, _ := request[key].(string); return value }
 	bpm, _ := request["bpm"].(float64)
 	instrumental, _ := request["instrumental"].(bool)
+	instrumental = instrumental || body.Instrumental // the listener's choice wins over what the check-in wrote
 	order := music.Request{Title: orText(text("title"), "Untitled"), Style: text("style"), Description: text("description"),
 		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, ID: text("id")}
 	working := &job{Title: order.Title, Started: time.Now()}
 	s.mu.Lock()
 	s.jobs[setID] = working
 	s.mu.Unlock()
-	go s.generate(userID, setID, goal, order, working)
+	go s.generate(userID, setID, goal, text("energy"), text("mood"), order, working)
 	reply(w, http.StatusAccepted, map[string]any{"status": "generating", "title": order.Title, "for_s": 0})
 }
 
 // generate has the provider make a track, adds it to the library, and records the outcome on the job.
-func (s *Server) generate(userID, setID, goal string, order music.Request, working *job) {
+func (s *Server) generate(userID, setID, goal, energy, mood string, order music.Request, working *job) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	finish := func(track *library.Track, err error) {
@@ -491,8 +503,10 @@ func (s *Server) generate(userID, setID, goal string, order music.Request, worki
 	if _, preset := reflect.Goals[goal]; !preset {
 		goal = "" // a sentence someone typed is theirs; it does not become a tag on a shared track
 	}
+	noVocals := order.Instrumental || order.Lyrics == "" // the track was asked for without singing
 	draft := library.Draft{Title: order.Title, Style: order.Style, Goal: goal, Key: order.Key,
-		Lyrics: orText(made.Lyrics, order.Lyrics), Source: s.Provider.Name(), AskedBPM: order.BPM}
+		Lyrics: orText(made.Lyrics, order.Lyrics), Source: s.Provider.Name(), AskedBPM: order.BPM,
+		Energy: energy, Mood: mood, Instrumental: &noVocals}
 	var track library.Track
 	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		track, err = library.Insert(ctx, tx, draft, file, measured)
@@ -560,6 +574,20 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// character reads what a check-in asked the next track to be like: its energy and its mood. Older
+// check-ins described only the room, so the room's own energy and mood stand in when the track's are missing.
+func character(reflection map[string]any) (energy, mood string) {
+	track, _ := reflection["track"].(map[string]any)
+	read := func(key string) string {
+		if value, _ := track[key].(string); value != "" {
+			return value
+		}
+		value, _ := reflection[key].(string)
+		return value
+	}
+	return library.Energy(read("energy")), clip(read("mood"), 80)
 }
 
 func clamp(value, low, high int) int { return max(low, min(high, value)) }

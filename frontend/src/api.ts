@@ -24,6 +24,7 @@ export interface CurrentSet {
 export interface LibraryTrack {
   id: string; title: string; style: string; goal: string; key: string; lyrics: string; source: string; created_at: string;
   asked_bpm: number | null; bpm: number | null; first_beat: number | null; duration: number | null;
+  energy: "" | "low" | "medium" | "high"; mood: string; instrumental: boolean | null; // "" and null mean not known
 }
 export type Next =
   | { kind: "track"; track: LibraryTrack; from: "library" | "generated" }
@@ -116,9 +117,9 @@ export const recordPlay = (setId: string, trackId: string) => call<void>("POST",
 /** Say what the listener thought of a track this set played. */
 export const sendFeedback = (setId: string, trackId: string, liked: boolean) => call<void>("POST", `/api/sets/${setId}/feedback`, { track_id: trackId, liked });
 
-export async function nextTrack(setId: string, playingBpm: number, nudge: number): Promise<Next> {
+export async function nextTrack(setId: string, playingBpm: number, choices: { nudge: number; instrumental: boolean }): Promise<Next> {
   try {
-    const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm, nudge });
+    const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm, ...choices });
     if (answer.track) return { kind: "track", track: answer.track, from: answer.from ?? "library" };
     return { kind: "generating", title: answer.title ?? "", for_s: answer.for_s ?? 0 };
   } catch (problem) {

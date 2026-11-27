@@ -77,7 +77,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       asking = true;
       lastAsk = Date.now();
       try {
-        const answer = await nextTrack(setId, mixer.liveBpm(), latest.current.choices.nudge);
+        const answer = await nextTrack(setId, mixer.liveBpm(), latest.current.choices);
         if (stopped) return;
         if (answer.kind === "track") {
           if (playedHere.includes(answer.track.id)) return; // asked before the last play was recorded

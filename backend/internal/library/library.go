@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -21,26 +22,29 @@ import (
 )
 
 type Track struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Style     string    `json:"style"`
-	Goal      string    `json:"goal"`
-	Key       string    `json:"key"`
-	Lyrics    string    `json:"lyrics"`
-	AskedBPM  *float64  `json:"asked_bpm"`
-	BPM       *float64  `json:"bpm"`
-	FirstBeat *float64  `json:"first_beat"`
-	Duration  *float64  `json:"duration"`
-	Source    string    `json:"source"`
-	File      string    `json:"-"`
-	CreatedAt time.Time `json:"created_at"`
+	ID           string    `json:"id"`
+	Title        string    `json:"title"`
+	Style        string    `json:"style"`
+	Goal         string    `json:"goal"`
+	Key          string    `json:"key"`
+	Lyrics       string    `json:"lyrics"`
+	AskedBPM     *float64  `json:"asked_bpm"`
+	BPM          *float64  `json:"bpm"`
+	FirstBeat    *float64  `json:"first_beat"`
+	Duration     *float64  `json:"duration"`
+	Source       string    `json:"source"`
+	Energy       string    `json:"energy"`       // low, medium, high, or "" when not known
+	Mood         string    `json:"mood"`         // a few words
+	Instrumental *bool     `json:"instrumental"` // null when it is not known whether there is singing
+	File         string    `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
-const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, created_at`
+const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, energy, mood, instrumental, file, created_at`
 
 func scan(row pgx.Row) (Track, error) {
 	var t Track
-	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.File, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.Energy, &t.Mood, &t.Instrumental, &t.File, &t.CreatedAt)
 	return t, err
 }
 
@@ -59,6 +63,8 @@ func (l *Library) Serve(w http.ResponseWriter, r *http.Request, t Track) { l.sto
 type Draft struct {
 	Title, Style, Goal, Key, Lyrics, Source string
 	AskedBPM                                float64
+	Energy, Mood                            string
+	Instrumental                            *bool // nil when not known
 }
 
 // Store measures the audio and puts it in storage. It is slow (a decode, an analysis and an upload),
@@ -102,9 +108,9 @@ func Insert(ctx context.Context, tx pgx.Tx, n Draft, file string, measured *temp
 		bpm, first, duration = &measured.BPM, &measured.FirstBeat, &measured.Duration
 	}
 	return scan(tx.QueryRow(ctx, `
-		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file)
-		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning `+columns,
-		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file))
+		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, energy, mood, instrumental)
+		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning `+columns,
+		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file, Energy(n.Energy), n.Mood, n.Instrumental))
 }
 
 func List(ctx context.Context, tx pgx.Tx) ([]Track, error) {
@@ -143,30 +149,145 @@ func Wanted(goal string, playing float64) float64 {
 	return playing
 }
 
-// Pick chooses the next track for a set from what the library already holds: one this set has not
-// played, close to the wanted tempo, preferring tracks made for the same goal. It returns nil when
-// nothing fits, which is the cue to generate.
-//
-// nudge is the listener's own correction, in tempo steps: above 0 for more energy, below 0 for less.
-// Tracks the listener marked "not for me" in any set are never offered to them again.
-func Pick(ctx context.Context, tx pgx.Tx, setID, goal string, playing float64, nudge int) (*Track, error) {
-	wanted := Wanted(goal, playing)
-	if wanted > 0 {
-		wanted += float64(nudge) * Step
+// Want is what the next track should be like.
+type Want struct {
+	Goal         string  // the set's goal: a preset name, a sentence, or ""
+	Playing      float64 // tempo of what is playing now, or 0
+	Nudge        int     // the listener's own correction: above 0 for more energy, below 0 for less
+	Instrumental bool    // the listener asked for no singing
+	Energy       string  // what the last check-in asked the next track to be: low, medium, high or ""
+	Mood         string  // and its mood, in a few words
+}
+
+var energyLevel = map[string]int{"low": 0, "medium": 1, "high": 2}
+
+// energy is the level the listener should get: what the check-in asked for, moved one level by a nudge.
+func (w Want) energy() (level int, known bool) {
+	level, known = energyLevel[w.Energy]
+	if !known {
+		return 0, false
 	}
-	track, err := scan(tx.QueryRow(ctx, `
+	switch {
+	case w.Nudge > 0:
+		level++
+	case w.Nudge < 0:
+		level--
+	}
+	return max(0, min(2, level)), true
+}
+
+// fits says whether a track may be offered at all. Tempo, plays and dislikes are settled by the
+// query; these are the rest. A track is ruled out for having vocals when the listener asked for
+// none, or for being at the opposite end of the energy scale from what was asked for. A track whose
+// vocals or energy are not known is given the benefit of the doubt.
+func (w Want) fits(t Track) bool {
+	if w.Instrumental && t.Instrumental != nil && !*t.Instrumental {
+		return false
+	}
+	wanted, known := w.energy()
+	if have, labelled := energyLevel[t.Energy]; known && labelled && abs(have-wanted) == 2 {
+		return false
+	}
+	return true
+}
+
+// score ranks the tracks that fit; higher is better. In order of weight: the energy asked for (which
+// is also where the listener's own nudge lands, so it counts for most), made for the same goal, a mood
+// in common, known to match the vocals choice, and closeness in tempo.
+func (w Want) score(t Track, wantedBPM float64) float64 {
+	score := 0.0
+	if w.Goal != "" && t.Goal == w.Goal {
+		score += 2.5
+	}
+	if wanted, known := w.energy(); known {
+		if have, labelled := energyLevel[t.Energy]; labelled {
+			score += 4 - 2.5*float64(abs(have-wanted)) // exact 4, one level off 1.5
+		} else {
+			score += 0.75 // unknown: better than a mismatch, worse than a match
+		}
+	}
+	score += 2 * shared(w.Mood, t.Mood)
+	if t.Instrumental != nil && *t.Instrumental == w.Instrumental {
+		score++
+	}
+	if wantedBPM > 0 && t.BPM != nil {
+		score -= 2 * math.Abs(*t.BPM-wantedBPM) / Reach
+	}
+	return score
+}
+
+// shared is the share of the wanted mood's words that the track's mood also has, 0 to 1.
+func shared(wanted, have string) float64 {
+	words := strings.Fields(strings.ToLower(wanted))
+	if len(words) == 0 {
+		return 0
+	}
+	has := map[string]bool{}
+	for _, word := range strings.FieldsFunc(strings.ToLower(have), func(r rune) bool { return r == ' ' || r == ',' }) {
+		has[word] = true
+	}
+	matches := 0
+	for _, word := range words {
+		if has[strings.Trim(word, ",")] {
+			matches++
+		}
+	}
+	return float64(matches) / float64(len(words))
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// Pick chooses the next track for a set from what the library already holds. The query keeps the
+// tracks this set has not played, that the listener has never marked "not for me", and that are
+// close to the wanted tempo. Of those, the ones that fit the listener's choices are ranked, and the
+// best is returned. It returns nil when nothing fits, which is the cue to generate.
+func Pick(ctx context.Context, tx pgx.Tx, setID string, want Want) (*Track, error) {
+	wantedBPM := Wanted(want.Goal, want.Playing)
+	if wantedBPM > 0 {
+		wantedBPM += float64(want.Nudge) * Step
+	}
+	rows, err := tx.Query(ctx, `
 		select `+columns+` from tracks t
 		where not exists (select from plays p where p.set_id = $1::uuid and p.track_id = t.id)
 		  and not exists (select from plays d where d.track_id = t.id and d.feedback = -1)
 		  and ($2::float8 = 0 or abs(t.bpm - $2::float8) <= $3::float8)
-		order by (t.goal = $4::text and $4::text <> '') desc,
-		         case when $2::float8 = 0 then 0 else abs(t.bpm - $2::float8) end, t.created_at desc
-		limit 1`, setID, wanted, Reach, goal))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+		order by t.created_at desc limit 500`, setID, wantedBPM, Reach)
 	if err != nil {
 		return nil, err
 	}
-	return &track, nil
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Track, error) { return scan(row) })
+	if err != nil {
+		return nil, err
+	}
+	return want.Best(candidates, wantedBPM), nil
+}
+
+// Best returns the highest-scoring candidate that fits, or nil. Candidates arrive newest first, and
+// a tie goes to the newer one.
+func (w Want) Best(candidates []Track, wantedBPM float64) *Track {
+	var best *Track
+	top := math.Inf(-1)
+	for i := range candidates {
+		if !w.fits(candidates[i]) {
+			continue
+		}
+		if score := w.score(candidates[i], wantedBPM); score > top {
+			best, top = &candidates[i], score
+		}
+	}
+	return best
+}
+
+// Energy is a valid energy label, or "" for anything else.
+func Energy(label string) string {
+	label = strings.ToLower(strings.TrimSpace(label))
+	if _, ok := energyLevel[label]; ok {
+		return label
+	}
+	return ""
 }

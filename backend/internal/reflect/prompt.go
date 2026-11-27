@@ -103,7 +103,9 @@ Reply with ONLY a JSON object, no code fence, in this shape:
    "instrumental": %t,
    "lyrics": %s,
    "bpm": <integer>,
-   "key": "for example A minor"
+   "key": "for example A minor",
+   "energy": "low|medium|high: how energetic this track itself should be",
+   "mood": "two or three words for this track itself"
  }
 }
 List at most 6 people. %s The music is always electronic, but fit it to the setting: a dance floor gets

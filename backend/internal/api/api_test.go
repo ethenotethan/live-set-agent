@@ -52,7 +52,11 @@ func wav(bpm float64, seconds int) []byte {
 	return out.Bytes()
 }
 
-type fakeEngine struct{ seen []reflect.Snapshot }
+type fakeEngine struct {
+	seen   []reflect.Snapshot
+	energy string // what the next track is asked to be like, when a test sets it
+	mood   string
+}
 
 func (f *fakeEngine) Name() string { return "fake" }
 func (f *fakeEngine) Reflect(_ context.Context, s reflect.Snapshot) (reflect.Summary, error) {
@@ -60,7 +64,7 @@ func (f *fakeEngine) Reflect(_ context.Context, s reflect.Snapshot) (reflect.Sum
 	return reflect.Summary{CostUSD: 0.001, Took: time.Millisecond, Body: map[string]any{
 		"scene": "Two people talking in a kitchen.", "story": "A quiet evening so far.", "energy": "low",
 		"track": map[string]any{"title": "First Pulse", "style": "tech house", "description": "lift it", "bpm": 118.0,
-			"key": "C minor", "lyrics": "[Verse]\nfeel it", "instrumental": false},
+			"key": "C minor", "lyrics": "[Verse]\nfeel it", "instrumental": false, "energy": f.energy, "mood": f.mood},
 	}}, nil
 }
 
@@ -317,11 +321,11 @@ func TestSetsAreIsolatedEncryptedAndPlayTracks(t *testing.T) {
 		t.Fatalf("bob gave feedback on alice's set: %d", status)
 	}
 	_, fresh := h.call(aliceCookie, "POST", "/api/sets", map[string]string{"goal": ""})
-	if status, again := h.call(aliceCookie, "POST", "/api/sets/"+fresh["id"].(string)+"/next", map[string]float64{"playing_bpm": 124}); status == 200 && again["track"].(map[string]any)["id"] == slowBurn {
+	if status, again := h.call(aliceCookie, "POST", "/api/sets/"+fresh["id"].(string)+"/next", map[string]float64{"playing_bpm": 130}); status == 200 && again["track"].(map[string]any)["id"] == slowBurn {
 		t.Fatal("alice was offered a track she marked not for me")
 	}
 	_, bobSet := h.call(bobCookie, "POST", "/api/sets", map[string]string{"goal": ""})
-	if status, offered := h.call(bobCookie, "POST", "/api/sets/"+bobSet["id"].(string)+"/next", map[string]float64{"playing_bpm": 124}); status != 200 || offered["track"].(map[string]any)["id"] != slowBurn {
+	if status, offered := h.call(bobCookie, "POST", "/api/sets/"+bobSet["id"].(string)+"/next", map[string]float64{"playing_bpm": 130}); status != 200 || offered["track"].(map[string]any)["id"] != slowBurn {
 		t.Fatalf("alice's dislike hid the track from bob: %d %v", status, offered)
 	}
 
@@ -390,5 +394,76 @@ func TestWantedTempoStepsTowardTheGoal(t *testing.T) {
 		if got := library.Wanted(c.goal, c.playing); got != c.want {
 			t.Errorf("Wanted(%q, %v) = %v, want %v", c.goal, c.playing, got, c.want)
 		}
+	}
+}
+
+// upload adds a click track to the library with the given labels and returns its id.
+func (h *harness) upload(cookie *http.Cookie, title string, fields map[string]string) string {
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	part, _ := writer.CreateFormFile("file", title+".wav")
+	part.Write(wav(120, 12))
+	writer.WriteField("title", title)
+	for key, value := range fields {
+		writer.WriteField(key, value)
+	}
+	writer.Close()
+	formType = writer.FormDataContentType()
+	status, track := h.call(cookie, "POST", "/api/tracks", &form)
+	if status != 201 {
+		h.t.Fatalf("upload %s: %d %v", title, status, track)
+	}
+	return track["id"].(string)
+}
+
+func TestTheNextTrackMatchesVocalsEnergyAndMood(t *testing.T) {
+	h := start(t, nil)
+	_, cookie := h.user("alice")
+	sung := h.upload(cookie, "Sung", map[string]string{"energy": "high", "mood": "bright euphoric", "instrumental": "false"})
+	calm := h.upload(cookie, "Calm", map[string]string{"energy": "low", "mood": "calm warm", "instrumental": "true"})
+	driving := h.upload(cookie, "Driving", map[string]string{"energy": "high", "mood": "driving dark", "instrumental": "true"})
+
+	// The labels are stored and returned.
+	_, list := h.call(cookie, "GET", "/api/tracks", nil)
+	labels := map[string]map[string]any{}
+	for _, item := range list["tracks"].([]any) {
+		labels[item.(map[string]any)["title"].(string)] = item.(map[string]any)
+	}
+	if labels["Calm"]["energy"] != "low" || labels["Calm"]["mood"] != "calm warm" || labels["Calm"]["instrumental"] != true || labels["Sung"]["instrumental"] != false {
+		t.Fatalf("stored labels: %v", labels)
+	}
+
+	next := func(body map[string]any) (int, string) {
+		_, set := h.call(cookie, "POST", "/api/sets", map[string]string{"goal": ""})
+		id := set["id"].(string)
+		if h.engine.energy != "" {
+			h.call(cookie, "POST", "/api/sets/"+id+"/reflections", map[string]any{"digest": "x"})
+		}
+		status, got := h.call(cookie, "POST", "/api/sets/"+id+"/next", body)
+		if status != 200 {
+			return status, ""
+		}
+		return status, got["track"].(map[string]any)["id"].(string)
+	}
+
+	// The check-in asks for a calm track: an instrumental listener gets the calm one.
+	h.engine.energy, h.engine.mood = "low", "calm"
+	if _, got := next(map[string]any{"playing_bpm": 120, "instrumental": true}); got != calm {
+		t.Fatalf("calm asked for: got %s, want Calm (%s)", got, calm)
+	}
+	// It asks for a driving one: the instrumental driving track, not the sung one.
+	h.engine.energy, h.engine.mood = "high", "bright euphoric"
+	if _, got := next(map[string]any{"playing_bpm": 120, "instrumental": true}); got != driving {
+		t.Fatalf("driving asked for, no vocals: got %s, want Driving (%s)", got, driving)
+	}
+	// The same request from someone happy with vocals gets the sung one, whose mood matches.
+	if _, got := next(map[string]any{"playing_bpm": 120}); got != sung {
+		t.Fatalf("driving asked for, vocals fine: got %s, want Sung (%s)", got, sung)
+	}
+	// "Less energy" from the listener overrides the check-in by a level: high becomes medium, which
+	// rules nothing out but no longer favours the driving track over the calm one... the driving
+	// track is still one level away and the calm one too, so mood decides: none shared, so newest.
+	if status, _ := next(map[string]any{"playing_bpm": 120, "instrumental": true, "nudge": -1}); status != 200 {
+		t.Fatalf("nudged request found nothing: %d", status)
 	}
 }
