@@ -15,9 +15,14 @@ make us happy, or any sentence you type.
    the browser sends one still frame and a digest of that log. The server makes one model call and gets
    back a description of the scene and a request for the next track. This is a fixed pipeline, not an
    agent: the steps never change, so each snapshot is one bounded call.
-3. **The next track comes from the library first.** The server looks for a track this set has not played,
-   one tempo step closer to the goal. Only when nothing fits does it ask a music provider to make the
-   requested track, which then joins the library for everyone.
+3. **The next track comes from the library first.** Every track is stored with its measured tempo, the
+   goal it was made for, its energy (low, medium or high), its mood in a few words, and whether it has
+   singing. The server takes the tracks this set has not played, that the listener has never marked
+   "not for me", and that are within 8 BPM of one tempo step toward the goal. It rules out any with
+   singing when the listener asked for none, and any at the opposite end of the energy scale from what
+   the last check-in asked for. The rest are ranked on energy, goal, mood, vocals and tempo, and the
+   best one plays. Only when nothing is left does it ask a music provider to make the requested track,
+   which then joins the library for everyone.
 4. **The mixer brings it in.** Each track's tempo and beat are measured from the audio. The next track is
    matched to the one playing, started on its beat, crossfaded over 32 beats, then eased back to its own tempo.
 
