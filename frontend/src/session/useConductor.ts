@@ -152,10 +152,15 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
         // Nothing new can be made, or a personal song is still being written: rather than fall
         // silent, replay what the library holds, the track played longest ago.
         const live = mixer.snapshot().liveTrackId;
-        const again = latest.current.library.filter((track) => track.id !== live).sort((a, b) => playedHere.lastIndexOf(a.id) - playedHere.lastIndexOf(b.id))[0];
+        // Keep to the kind of music the listener asked for when the library has any of it.
+        const asked = latest.current.choices.genre;
+        const others = latest.current.library.filter((track) => track.id !== live);
+        const ofKind = others.filter((track) => isOfKind(asked, `${track.genre} ${track.style}`));
+        const again = (ofKind.length ? ofKind : others).sort((a, b) => playedHere.lastIndexOf(a.id) - playedHere.lastIndexOf(b.id))[0];
         skipNow.current = false;
         if (again) {
-          setStatus(`${nothingNew || "Your song is still being written."} Replaying "${again.title}" meanwhile.`);
+          const short = asked && !ofKind.length ? ` Nothing in the library is ${asked} yet.` : "";
+          setStatus(`${nothingNew || "Your song is still being written."}${short} Replaying "${again.title}" meanwhile.`);
           void bringIn(again);
         } else if (nothingNew) {
           setStatus(nothingNew);
@@ -174,6 +179,26 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
   }, [setId, client]);
 
   return { status, reflecting, upNext, skip: () => { skipNow.current = true; } };
+}
+
+/**
+ * Whether a track's description names any of the kinds of music asked for (separated by commas), as a
+ * whole phrase: "hip hop" is in "boom bap hip-hop" and not in "trip-hop". With nothing asked, everything is.
+ */
+export function isOfKind(asked: string, description: string): boolean {
+  const words = (text: string) => text.toLowerCase().split(/[\s,\-/&]+/).filter(Boolean);
+  const kinds = asked.split(",").map((kind) => words(kind).join("")).filter(Boolean);
+  if (!kinds.length) return true;
+  const have = words(description);
+  return kinds.some((kind) => have.some((_, start) => {
+    let run = "";
+    for (const word of have.slice(start)) {
+      run += word;
+      if (run === kind) return true;
+      if (run.length >= kind.length) return false;
+    }
+    return false;
+  }));
 }
 
 export const clock = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, "0")}`;

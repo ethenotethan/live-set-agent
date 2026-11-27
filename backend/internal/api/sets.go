@@ -303,6 +303,7 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 	}
 	summary.Body["goal"] = snapshot.Goal
 	summary.Body["personal"] = snapshot.Personal // a track made from this check-in is then private to the listener
+	summary.Body["asked_genre"] = snapshot.Genre // so a request written before the listener changed their mind is not used after
 	plain, _ := json.Marshal(summary.Body)
 	sealed, err := s.Box.Seal("reflections.body", plain)
 	if err != nil {
@@ -447,6 +448,14 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			need = "reflection"
 			return nil
 		}
+		// A check-in written for an earlier goal or kind of music asks for the wrong track: the
+		// listener has changed their mind since. Wait for one written for what they want now.
+		writtenFor, _ := reflection["goal"].(string)
+		writtenKind, _ := reflection["asked_genre"].(string)
+		if writtenFor != goal || writtenKind != want.Genre {
+			need = "reflection"
+			return nil
+		}
 		request["personal"] = reflection["personal"]
 		request["id"] = reflection["id"]
 		request["energy"], request["mood"] = character(reflection)
@@ -479,7 +488,11 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	instrumental, _ := request["instrumental"].(bool)
 	personal, _ := request["personal"].(bool)
 	instrumental = (instrumental || body.Instrumental) && !personal // the listener's choice wins, but a personal song has words
-	order := music.Request{Title: orText(text("title"), "Untitled"), Style: text("style"), Description: text("description"),
+	style := text("style")
+	if kind := clip(body.Genre, 80); kind != "" && library.OfKind(kind, text("genre")+" "+style) == 0 {
+		style = kind + ", " + style // the check-in strayed from the kind of music asked for: put it first for the generator
+	}
+	order := music.Request{Title: orText(text("title"), "Untitled"), Style: style, Description: text("description"),
 		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, ID: text("id")}
 	working := &job{Title: order.Title, Started: time.Now()}
 	s.mu.Lock()
