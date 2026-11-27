@@ -30,7 +30,7 @@ function Shell({ me, config }: { me: Me; config: Config }) {
   useMe(justPaid && !mayPlay(config, me)); // after paying, keep checking until the payment shows up
   const current = useCurrentSet(true);
   const [view, setView] = useView();
-  const [prefs, setPrefs] = useState<Prefs>({ goal: config.goals[0] ?? "", cameraOn: true, instrumental: true });
+  const [prefs, setPrefs] = useState<Prefs>({ goal: config.goals[0] ?? "", cameraOn: true, instrumental: true, genre: "" });
   const change = (next: Partial<Prefs>) => setPrefs((before) => ({ ...before, ...next }));
   const set = current.data?.set ?? null;
 

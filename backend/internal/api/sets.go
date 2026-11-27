@@ -236,6 +236,8 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		Window       int    `json:"window"`
 		Instrumental bool   `json:"instrumental"`
 		Nudge        int    `json:"nudge"`
+		Genre        string `json:"genre"`
+		Personal     bool   `json:"personal"`
 	}
 	if !read(w, r, 3<<20, &body) {
 		return
@@ -257,7 +259,8 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.reflecting, setID); s.mu.Unlock() }()
 
 	snapshot := reflect.Snapshot{Frame: frame, Digest: clip(body.Digest, 6000), People: clip(body.People, 2000),
-		Window: body.Window, Instrumental: body.Instrumental, Nudge: clamp(body.Nudge, -2, 2)}
+		Window: body.Window, Instrumental: body.Instrumental, Nudge: clamp(body.Nudge, -2, 2),
+		Genre: clip(body.Genre, 80), Personal: body.Personal}
 	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		if err := s.subscribed(ctx, tx); err != nil { // a subscription that lapsed mid-set stops the paid work
 			return err
@@ -299,6 +302,7 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary.Body["goal"] = snapshot.Goal
+	summary.Body["personal"] = snapshot.Personal // a track made from this check-in is then private to the listener
 	plain, _ := json.Marshal(summary.Body)
 	sealed, err := s.Box.Seal("reflections.body", plain)
 	if err != nil {
@@ -365,6 +369,8 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		PlayingBPM   float64 `json:"playing_bpm"`
 		Nudge        int     `json:"nudge"`
 		Instrumental bool    `json:"instrumental"`
+		Genre        string  `json:"genre"`
+		Personal     bool    `json:"personal"` // the listener asked for a song about this moment
 	}
 	if !read(w, r, 4<<10, &body) {
 		return
@@ -400,7 +406,8 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		}
 		goal = current.Goal
 		// The last check-in says what the next track should be like, whether or not it gets generated.
-		want := library.Want{Goal: goal, Playing: body.PlayingBPM, Nudge: clamp(body.Nudge, -2, 2), Instrumental: body.Instrumental}
+		want := library.Want{Goal: goal, Playing: body.PlayingBPM, Nudge: clamp(body.Nudge, -2, 2), Instrumental: body.Instrumental,
+			Genre: clip(body.Genre, 80)}
 		asked, err := s.latestReflection(ctx, tx, setID, false)
 		if err != nil {
 			return err
@@ -408,8 +415,11 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		if asked != nil {
 			want.Energy, want.Mood = character(asked)
 		}
-		if picked, err = library.Pick(ctx, tx, setID, want); err != nil || picked != nil {
-			return err
+		// A song about this moment cannot come from the library: it has to be made now.
+		if !body.Personal {
+			if picked, err = library.Pick(ctx, tx, setID, want); err != nil || picked != nil {
+				return err
+			}
 		}
 		if s.Provider == nil {
 			need = "tracks"
@@ -432,10 +442,12 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		request, _ = reflection["track"].(map[string]any)
-		if request == nil {
+		// A personal song needs a check-in that was itself asked to write one; an ordinary one will not do.
+		if about, _ := reflection["personal"].(bool); request == nil || (body.Personal && !about) {
 			need = "reflection"
 			return nil
 		}
+		request["personal"] = reflection["personal"]
 		request["id"] = reflection["id"]
 		request["energy"], request["mood"] = character(reflection)
 		// Marked as used before the call, so a failure cannot turn into a loop that keeps paying.
@@ -465,19 +477,20 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	text := func(key string) string { value, _ := request[key].(string); return value }
 	bpm, _ := request["bpm"].(float64)
 	instrumental, _ := request["instrumental"].(bool)
-	instrumental = instrumental || body.Instrumental // the listener's choice wins over what the check-in wrote
+	personal, _ := request["personal"].(bool)
+	instrumental = (instrumental || body.Instrumental) && !personal // the listener's choice wins, but a personal song has words
 	order := music.Request{Title: orText(text("title"), "Untitled"), Style: text("style"), Description: text("description"),
 		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, ID: text("id")}
 	working := &job{Title: order.Title, Started: time.Now()}
 	s.mu.Lock()
 	s.jobs[setID] = working
 	s.mu.Unlock()
-	go s.generate(userID, setID, goal, text("energy"), text("mood"), order, working)
+	go s.generate(userID, setID, goal, library.Draft{Energy: text("energy"), Mood: text("mood"), Genre: clip(text("genre"), 60), Private: personal}, order, working)
 	reply(w, http.StatusAccepted, map[string]any{"status": "generating", "title": order.Title, "for_s": 0})
 }
 
 // generate has the provider make a track, adds it to the library, and records the outcome on the job.
-func (s *Server) generate(userID, setID, goal, energy, mood string, order music.Request, working *job) {
+func (s *Server) generate(userID, setID, goal string, draft library.Draft, order music.Request, working *job) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	finish := func(track *library.Track, err error) {
@@ -504,9 +517,14 @@ func (s *Server) generate(userID, setID, goal, energy, mood string, order music.
 		goal = "" // a sentence someone typed is theirs; it does not become a tag on a shared track
 	}
 	noVocals := order.Instrumental || order.Lyrics == "" // the track was asked for without singing
-	draft := library.Draft{Title: order.Title, Style: order.Style, Goal: goal, Key: order.Key,
-		Lyrics: orText(made.Lyrics, order.Lyrics), Source: s.Provider.Name(), AskedBPM: order.BPM,
-		Energy: energy, Mood: mood, Instrumental: &noVocals}
+	draft.Title, draft.Style, draft.Goal, draft.Key = order.Title, order.Style, goal, order.Key
+	draft.Source, draft.AskedBPM, draft.Instrumental = s.Provider.Name(), order.BPM, &noVocals
+	draft.Lyrics = orText(made.Lyrics, order.Lyrics)
+	if draft.Private {
+		// The words of a personal song describe a person. They stay in the check-in, which is
+		// encrypted, and are not copied into the tracks table, which is not.
+		draft.Lyrics = ""
+	}
 	var track library.Track
 	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		track, err = library.Insert(ctx, tx, draft, file, measured)

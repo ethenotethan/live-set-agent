@@ -85,7 +85,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		title = clip(strings.TrimSuffix(filepath.Base(header.Filename), filepath.Ext(header.Filename)), 200)
 	}
 	draft := library.Draft{Title: title, Style: clip(r.FormValue("style"), 500), Goal: goal, Key: clip(r.FormValue("key"), 40),
-		Source: "upload", AskedBPM: asked, Energy: r.FormValue("energy"), Mood: clip(r.FormValue("mood"), 80)}
+		Source: "upload", AskedBPM: asked, Energy: r.FormValue("energy"), Mood: clip(r.FormValue("mood"), 80),
+		Genre: clip(r.FormValue("genre"), 60)}
 	if vocals := r.FormValue("instrumental"); vocals == "true" || vocals == "false" { // anything else leaves it unknown
 		instrumental := vocals == "true"
 		draft.Instrumental = &instrumental

@@ -18,6 +18,8 @@ type Snapshot struct {
 	Goal         string  // a preset name, the user's own sentence, or "" to follow the room
 	Recent       []Heard // the last tracks played, oldest first
 	Nudge        int     // the listener's own correction: above 0 asks for more energy, below 0 for less
+	Genre        string  // the kind of music the listener asked for, in their words; "" leaves it open
+	Personal     bool    // the listener asked for a song about this moment: lyrics may describe the scene
 	Instrumental bool
 }
 
@@ -104,13 +106,33 @@ Reply with ONLY a JSON object, no code fence, in this shape:
    "lyrics": %s,
    "bpm": <integer>,
    "key": "for example A minor",
+   "genre": "one or two words, for example lo-fi hip-hop",
    "energy": "low|medium|high: how energetic this track itself should be",
    "mood": "two or three words for this track itself"
  }
 }
-List at most 6 people. %s The music is always electronic, but fit it to the setting: a dance floor gets
-club music a DJ can mix (clean 16-bar intro and outro); a couple or a few friends talking get something that sits
-under conversation, such as downtempo, deep house or ambient, and quieter in feel the calmer the scene is.`
+List at most 6 people. %s
+
+%s Whatever the genre, fit it to the setting: a dance floor gets music a DJ can mix (a steady beat, a clean
+16-bar intro and outro); a couple or a few friends talking, or one person working, get something that sits under
+what they are doing, and quieter in feel the calmer the scene is.`
+
+const anyGenre = `GENRE. Any kind of music is open to you: electronic, hip-hop, jazz, soul, rock, folk, pop, classical, ambient
+and everything between. Choose what serves the goal and the scene, not what the last track was. Change genre between
+tracks when a change would move the room, and say in "move" why you did; hold a genre when it is working.`
+
+const askedGenre = `GENRE. The listener asked for this kind of music: "%s". Stay within it, and find variety inside it.`
+
+const personalRule = `The listener has asked for a song about themselves and this moment, and has agreed to be
+described. For the lyrics only, this replaces the rule above against describing people. When one person is in view,
+that person is the listener: sing to them as "you" about how they look right now (hair, what they are wearing, their
+expression, their posture), the mood that shows in their face and body, what they are doing, where they are and what
+is around them. Be specific to what you can see, and be warm: observe, do not judge. Even so, never state or guess a
+name, age, ethnicity, health or weight, do not rate how attractive anyone is, and say nothing unkind or sexual.
+If more than one person is in view you cannot tell which is the listener, so describe the scene and what the group
+is doing, and mention people only in general terms such as "you two" or "the room". Keep the title free of anything
+that identifies a person. Use section tags on their own lines ([Intro], [Verse], [Chorus], [Outro]). At least 8 sung
+lines and at most 20.`
 
 const steer = `GOAL. You are not matching the room, you are steering it. The goal: %s
 Judge from the frame and the digest how far the room is from that goal, then write the track that moves it one step
@@ -162,11 +184,19 @@ func Prompt(s Snapshot, frame string) string {
 		direction += "\n\nThe listener has asked for less energy than the last track had: make the next one clearly calmer."
 	}
 	lyricsShape, rule := `"the lyrics, with \n between lines"`, lyricsRule
-	if s.Instrumental {
+	instrumental := s.Instrumental && !s.Personal // a song about the moment needs words
+	switch {
+	case s.Personal:
+		rule = personalRule
+	case instrumental:
 		lyricsShape, rule = "null", "The track is instrumental, with no vocals."
 	}
+	genre := anyGenre
+	if strings.TrimSpace(s.Genre) != "" {
+		genre = fmt.Sprintf(askedGenre, strings.ReplaceAll(strings.TrimSpace(s.Genre), `"`, "'"))
+	}
 	return fmt.Sprintf(base, look, s.Window, orNone(s.Digest, "(nothing logged yet)"), orNone(s.People, "(none)"),
-		orNone(s.Story, "Nothing yet; this is the first look at the room."), direction, s.Instrumental, lyricsShape, rule)
+		orNone(s.Story, "Nothing yet; this is the first look at the room."), direction, instrumental, lyricsShape, rule, genre)
 }
 
 func orNone(text, fallback string) string {

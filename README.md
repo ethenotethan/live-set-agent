@@ -67,6 +67,20 @@ To add a backend, implement the interface in a new file and add it to that packa
 
 Suno is for one person's own machine only: its terms do not allow offering it to other people.
 
+## Genre, and songs about the listener
+
+- **Genre is open.** With nothing asked for, the check-in may choose any kind of music and change it
+  between tracks when that serves the goal. A listener can name a kind of music instead; the check-in
+  then stays within it, and the picker only offers tracks of that kind.
+- **"Sing about this moment".** A listener can ask for a song about themselves: how they look, their
+  mood, what they are doing. Only for that request, the lyrics may describe the person in view. Three
+  limits stay: no name and no guessing at age, ethnicity, health or weight; nothing unkind, sexual, or
+  rating how attractive someone is; and when more than one person is in view, people are mentioned only
+  in general terms, because the others did not ask.
+- **Those songs are private.** A personal track is marked as belonging to the listener who asked for
+  it. Row-level security hides it from every other user, so it cannot be listed, played or picked for
+  anyone else. Its lyrics are not copied into the tracks table; they stay in the check-in, which is encrypted.
+
 ## Data and privacy
 
 - **Sign-in** is with Google. Sessions are a random cookie; only its hash is stored.

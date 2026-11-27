@@ -60,6 +60,30 @@ func TestBestHonoursWhatWasAskedFor(t *testing.T) {
 	}
 }
 
+func TestBestKeepsToTheKindOfMusicAskedFor(t *testing.T) {
+	kind := func(title, genre, style string) Track {
+		made := track(title, 120, "", "", "", &yes)
+		made.Genre, made.Style = genre, style
+		return made
+	}
+	library := []Track{kind("Techno", "techno", "driving, dark"), kind("Trio", "jazz", "piano trio, brushed drums"),
+		kind("Beat tape", "lo-fi hip-hop", "dusty drums"), kind("Unlabelled", "", "")}
+	cases := map[string]string{"jazz": "Trio", "Lo-Fi": "Beat tape", "hip hop": "Beat tape", "piano": "Trio", "": "Techno"}
+	for asked, want := range cases {
+		if got := title((Want{Instrumental: true, Genre: asked}).Best(library, 120)); got != want {
+			t.Errorf("asked for %q: picked %q, want %q", asked, got, want)
+		}
+	}
+	// Nothing of that kind: only the track that says nothing about itself is left, and it is allowed.
+	if got := title((Want{Genre: "country"}).Best(library, 120)); got != "Unlabelled" {
+		t.Errorf("asked for country: picked %q, want the unlabelled track", got)
+	}
+	// And with no unlabelled track either, nothing fits, which sends the server to generate.
+	if got := (Want{Genre: "country"}).Best(library[:3], 120); got != nil {
+		t.Errorf("asked for country: picked %q from a library with none", got.Title)
+	}
+}
+
 func TestEnergyAcceptsOnlyTheThreeLevels(t *testing.T) {
 	for in, want := range map[string]string{"low": "low", " High ": "high", "medium": "medium", "frantic": "", "": ""} {
 		if got := Energy(in); got != want {

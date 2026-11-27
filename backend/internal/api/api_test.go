@@ -64,7 +64,7 @@ func (f *fakeEngine) Reflect(_ context.Context, s reflect.Snapshot) (reflect.Sum
 	return reflect.Summary{CostUSD: 0.001, Took: time.Millisecond, Body: map[string]any{
 		"scene": "Two people talking in a kitchen.", "story": "A quiet evening so far.", "energy": "low",
 		"track": map[string]any{"title": "First Pulse", "style": "tech house", "description": "lift it", "bpm": 118.0,
-			"key": "C minor", "lyrics": "[Verse]\nfeel it", "instrumental": false, "energy": f.energy, "mood": f.mood},
+			"key": "C minor", "lyrics": "[Verse]\nfeel it", "instrumental": false, "energy": f.energy, "mood": f.mood, "genre": "tech house"},
 	}}, nil
 }
 
@@ -465,5 +465,109 @@ func TestTheNextTrackMatchesVocalsEnergyAndMood(t *testing.T) {
 	// track is still one level away and the calm one too, so mood decides: none shared, so newest.
 	if status, _ := next(map[string]any{"playing_bpm": 120, "instrumental": true, "nudge": -1}); status != 200 {
 		t.Fatalf("nudged request found nothing: %d", status)
+	}
+}
+
+func TestASongAboutTheListenerIsMadeFreshAndStaysPrivate(t *testing.T) {
+	h := start(t, nil)
+	ctx := context.Background()
+	alice, aliceCookie := h.user("alice")
+	bob, bobCookie := h.user("bob")
+	shared := h.upload(aliceCookie, "Shared", map[string]string{"instrumental": "true"})
+
+	_, set := h.call(aliceCookie, "POST", "/api/sets", map[string]string{"goal": ""})
+	setID := set["id"].(string)
+
+	// An ordinary check-in is not enough for a personal song: the server asks for one written for it,
+	// and does not fall back to the library even though a track there fits.
+	h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "x", "instrumental": true})
+	if status, need := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true}); status != 409 || need["need"] != "reflection" {
+		t.Fatalf("personal song with only an ordinary check-in: %d %v", status, need)
+	}
+
+	// The personal check-in tells the engine to describe the listener, and that the song has words
+	// even though the listener had chosen instrumental.
+	h.call(aliceCookie, "POST", "/api/sets/"+setID+"/reflections", map[string]any{"digest": "x", "instrumental": true, "personal": true, "genre": "soul"})
+	asked := h.engine.seen[len(h.engine.seen)-1]
+	if !asked.Personal || asked.Genre != "soul" {
+		t.Fatalf("the engine was asked for %+v", asked)
+	}
+	status, pending := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true, "instrumental": true})
+	if status != 202 {
+		t.Fatalf("personal song: %d %v", status, pending)
+	}
+	var track map[string]any
+	for i := 0; i < 100 && track == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if status, got := h.call(aliceCookie, "POST", "/api/sets/"+setID+"/next", map[string]any{"playing_bpm": 120, "personal": true}); status == 200 {
+			track = got["track"].(map[string]any)
+		}
+	}
+	if track == nil || track["personal"] != true || track["instrumental"] != false || track["genre"] != "tech house" {
+		t.Fatalf("personal track: %v", track)
+	}
+	if h.music.asked[0].Instrumental || h.music.asked[0].Lyrics == "" {
+		t.Fatalf("the provider was asked for an instrumental: %+v", h.music.asked[0])
+	}
+	personalID := track["id"].(string)
+
+	// Its words are not copied into the tracks table, which is not encrypted.
+	var lyrics string
+	var owner *string
+	h.db.Pool.QueryRow(ctx, `select lyrics, private_to::text from tracks where id = $1::uuid`, personalID).Scan(&lyrics, &owner)
+	if lyrics != "" || owner == nil || *owner != alice {
+		t.Fatalf("stored personal track: lyrics %q, private to %v", lyrics, owner)
+	}
+
+	// Alice can list and play it. Bob cannot see it, play it, or be offered it.
+	titles := func(cookie *http.Cookie) (ids []string) {
+		_, list := h.call(cookie, "GET", "/api/tracks", nil)
+		for _, item := range list["tracks"].([]any) {
+			ids = append(ids, item.(map[string]any)["id"].(string))
+		}
+		return ids
+	}
+	if got := titles(aliceCookie); len(got) != 2 {
+		t.Fatalf("alice sees %d tracks, want the shared one and her own", len(got))
+	}
+	if got := titles(bobCookie); len(got) != 1 || got[0] != shared {
+		t.Fatalf("bob sees %v, want only the shared track", got)
+	}
+	audio := func(cookie *http.Cookie) int {
+		request, _ := http.NewRequest("GET", h.server.URL+"/api/tracks/"+personalID+"/audio", nil)
+		request.AddCookie(cookie)
+		response, _ := http.DefaultClient.Do(request)
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if audio(aliceCookie) != 200 || audio(bobCookie) != 404 {
+		t.Fatalf("audio: alice %d, bob %d", audio(aliceCookie), audio(bobCookie))
+	}
+	_, bobSet := h.call(bobCookie, "POST", "/api/sets", map[string]string{"goal": ""})
+	for i := 0; i < 3; i++ { // everything Bob can ever be offered
+		status, offered := h.call(bobCookie, "POST", "/api/sets/"+bobSet["id"].(string)+"/next", map[string]any{"playing_bpm": 120})
+		if status != 200 {
+			break
+		}
+		id := offered["track"].(map[string]any)["id"].(string)
+		if id == personalID {
+			t.Fatal("bob was offered alice's personal track")
+		}
+		h.call(bobCookie, "POST", "/api/sets/"+bobSet["id"].(string)+"/plays", map[string]string{"track_id": id})
+	}
+	// The database enforces it too: Bob cannot read the row, or add a track marked as someone else's.
+	var visible int
+	h.db.WithUser(ctx, bob, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `select count(*) from tracks where id = $1::uuid`, personalID).Scan(&visible)
+	})
+	if visible != 0 {
+		t.Fatal("row-level security let bob read alice's personal track")
+	}
+	err := h.db.WithUser(ctx, bob, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `insert into tracks (created_by, title, source, file, private_to) values (app_user_id(), 'x', 'upload', 'x.mp3', $1::uuid)`, alice)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "row-level security") {
+		t.Fatalf("bob added a track private to alice: %v", err)
 	}
 }
