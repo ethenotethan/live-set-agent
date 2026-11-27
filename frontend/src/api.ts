@@ -25,6 +25,8 @@ export interface LibraryTrack {
   id: string; title: string; style: string; goal: string; key: string; lyrics: string; source: string; created_at: string;
   asked_bpm: number | null; bpm: number | null; first_beat: number | null; duration: number | null;
   energy: "" | "low" | "medium" | "high"; mood: string; instrumental: boolean | null; // "" and null mean not known
+  genre: string;
+  personal: boolean; // made about this listener's own moment, and only ever played to them
 }
 export type Next =
   | { kind: "track"; track: LibraryTrack; from: "library" | "generated" }
@@ -109,7 +111,7 @@ export function useUpload() {
 }
 
 // The session loop's own calls. They are writes made on a timer, so they are plain functions.
-export const reflect = (setId: string, snapshot: { frame: string; digest: string; people: string; window: number; instrumental: boolean; nudge: number }) =>
+export const reflect = (setId: string, snapshot: { frame: string; digest: string; people: string; window: number; instrumental: boolean; nudge: number; genre: string; personal: boolean }) =>
   call<Reflection>("POST", `/api/sets/${setId}/reflections`, snapshot);
 
 export const recordPlay = (setId: string, trackId: string) => call<void>("POST", `/api/sets/${setId}/plays`, { track_id: trackId });
@@ -117,7 +119,7 @@ export const recordPlay = (setId: string, trackId: string) => call<void>("POST",
 /** Say what the listener thought of a track this set played. */
 export const sendFeedback = (setId: string, trackId: string, liked: boolean) => call<void>("POST", `/api/sets/${setId}/feedback`, { track_id: trackId, liked });
 
-export async function nextTrack(setId: string, playingBpm: number, choices: { nudge: number; instrumental: boolean }): Promise<Next> {
+export async function nextTrack(setId: string, playingBpm: number, choices: { nudge: number; instrumental: boolean; genre: string; personal: boolean }): Promise<Next> {
   try {
     const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm, ...choices });
     if (answer.track) return { kind: "track", track: answer.track, from: answer.from ?? "library" };

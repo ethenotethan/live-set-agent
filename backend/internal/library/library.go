@@ -36,15 +36,17 @@ type Track struct {
 	Energy       string    `json:"energy"`       // low, medium, high, or "" when not known
 	Mood         string    `json:"mood"`         // a few words
 	Instrumental *bool     `json:"instrumental"` // null when it is not known whether there is singing
+	Genre        string    `json:"genre"`        // a word or two
+	Personal     bool      `json:"personal"`     // made about one listener's own moment, and only ever played to them
 	File         string    `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, energy, mood, instrumental, file, created_at`
+const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, energy, mood, instrumental, genre, private_to is not null, file, created_at`
 
 func scan(row pgx.Row) (Track, error) {
 	var t Track
-	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.Energy, &t.Mood, &t.Instrumental, &t.File, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.Energy, &t.Mood, &t.Instrumental, &t.Genre, &t.Personal, &t.File, &t.CreatedAt)
 	return t, err
 }
 
@@ -63,8 +65,9 @@ func (l *Library) Serve(w http.ResponseWriter, r *http.Request, t Track) { l.sto
 type Draft struct {
 	Title, Style, Goal, Key, Lyrics, Source string
 	AskedBPM                                float64
-	Energy, Mood                            string
+	Energy, Mood, Genre                     string
 	Instrumental                            *bool // nil when not known
+	Private                                 bool  // only the listener who had it made may ever be played it
 }
 
 // Store measures the audio and puts it in storage. It is slow (a decode, an analysis and an upload),
@@ -108,9 +111,9 @@ func Insert(ctx context.Context, tx pgx.Tx, n Draft, file string, measured *temp
 		bpm, first, duration = &measured.BPM, &measured.FirstBeat, &measured.Duration
 	}
 	return scan(tx.QueryRow(ctx, `
-		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, energy, mood, instrumental)
-		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning `+columns,
-		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file, Energy(n.Energy), n.Mood, n.Instrumental))
+		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, energy, mood, instrumental, genre, private_to)
+		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, case when $16 then app_user_id() end) returning `+columns,
+		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file, Energy(n.Energy), n.Mood, n.Instrumental, n.Genre, n.Private))
 }
 
 func List(ctx context.Context, tx pgx.Tx) ([]Track, error) {
@@ -157,6 +160,7 @@ type Want struct {
 	Instrumental bool    // the listener asked for no singing
 	Energy       string  // what the last check-in asked the next track to be: low, medium, high or ""
 	Mood         string  // and its mood, in a few words
+	Genre        string  // the kind of music the listener asked for, in their words; "" leaves it open
 }
 
 var energyLevel = map[string]int{"low": 0, "medium": 1, "high": 2}
@@ -188,6 +192,11 @@ func (w Want) fits(t Track) bool {
 	if have, labelled := energyLevel[t.Energy]; known && labelled && abs(have-wanted) == 2 {
 		return false
 	}
+	// A listener who named a kind of music is not given another kind. A track that says nothing
+	// about what it is cannot be judged, so it is let through.
+	if kind := t.Genre + " " + t.Style; w.Genre != "" && strings.TrimSpace(kind) != "" && shared(w.Genre, kind) == 0 {
+		return false
+	}
 	return true
 }
 
@@ -207,6 +216,7 @@ func (w Want) score(t Track, wantedBPM float64) float64 {
 		}
 	}
 	score += 2 * shared(w.Mood, t.Mood)
+	score += 3 * shared(w.Genre, t.Genre+" "+t.Style)
 	if t.Instrumental != nil && *t.Instrumental == w.Instrumental {
 		score++
 	}
@@ -223,16 +233,23 @@ func shared(wanted, have string) float64 {
 		return 0
 	}
 	has := map[string]bool{}
-	for _, word := range strings.FieldsFunc(strings.ToLower(have), func(r rune) bool { return r == ' ' || r == ',' }) {
+	for _, word := range split(have) {
 		has[word] = true
 	}
+	words = split(wanted)
 	matches := 0
 	for _, word := range words {
-		if has[strings.Trim(word, ",")] {
+		if has[word] {
 			matches++
 		}
 	}
 	return float64(matches) / float64(len(words))
+}
+
+// split breaks a label into lower-case words, treating commas, slashes and hyphens as spaces, so
+// "Lo-Fi / hip-hop" and "lo fi, hip hop" compare equal.
+func split(label string) []string {
+	return strings.FieldsFunc(strings.ToLower(label), func(r rune) bool { return r == ' ' || r == ',' || r == '-' || r == '/' || r == '&' })
 }
 
 func abs(n int) int {

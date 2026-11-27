@@ -3,7 +3,7 @@ import { GoalPicker } from "../components/Chrome";
 import { mixer } from "../mixer/engine";
 
 /** What the person chose before starting, kept while they move between screens. */
-export interface Prefs { goal: string; cameraOn: boolean; instrumental: boolean }
+export interface Prefs { goal: string; cameraOn: boolean; instrumental: boolean; genre: string }
 
 // Stripe sends people back with ?billing=success before its webhook has necessarily arrived.
 export const justPaid = new URLSearchParams(window.location.search).get("billing") === "success";
@@ -34,6 +34,10 @@ export function Start({ config, me, prefs, onPrefs }: { config: Config; me: Me; 
           </div>
           <div><strong>Vocals</strong><p>Instrumental suits focus best.</p></div>
         </div>
+        <label className="card option wide">
+          <div><strong>Kind of music</strong><p>Leave it open and the genre shifts with the room, or name what you like.</p></div>
+          <input value={prefs.genre} onChange={(event) => onPrefs({ genre: event.target.value })} maxLength={80} placeholder="Any kind, or name one: jazz, lo-fi, 90s hip-hop…" />
+        </label>
       </div>
       <div className="startrow">
         {allowed

@@ -49,7 +49,15 @@ export function Session({ set, current, config, prefs, onPrefs }: {
   const [nudge, setNudge] = useState(0);
   const [changing, setChanging] = useState(false);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
-  const conductor = useConductor(set, tracker, tracks.data ?? [], { instrumental: prefs.instrumental, nudge });
+  const [personal, setPersonal] = useState(false); // a song about this moment has been asked for and is on its way
+  const [personalNote, setPersonalNote] = useState("");
+  const conductor = useConductor(set, tracker, tracks.data ?? [], {
+    instrumental: prefs.instrumental, nudge, genre: prefs.genre, personal,
+    onPersonal: (made) => {
+      setPersonal(false);
+      setPersonalNote(made ? "" : "A song about this moment could not be made right now.");
+    },
+  });
   const view = useSyncExternalStore(mixer.subscribe, mixer.snapshot);
   const elapsed = useElapsed(set.started_at);
 
@@ -78,6 +86,7 @@ export function Session({ set, current, config, prefs, onPrefs }: {
         <div className="card now">
           <div className="goalrow">
             <span className="pill on">Goal · {goalLabel(set.goal)}</span>
+            {track?.personal && <span className="pill on">Just for you</span>}
             <button className="quiet small" aria-expanded={changing} onClick={() => setChanging(!changing)}>{changing ? "Close" : "Change"}</button>
             <span className="grow" />
             <span className="kv">{clock(elapsed)} in</span>
@@ -115,6 +124,22 @@ export function Session({ set, current, config, prefs, onPrefs }: {
               <button className={prefs.instrumental ? "" : "on"} aria-pressed={!prefs.instrumental} onClick={() => onPrefs({ instrumental: false })}>With vocals</button>
             </div>
             <span>{prefs.instrumental ? "New tracks are made without singing." : "New tracks are made with lyrics and singing."}</span>
+          </div>
+          <form className="energy" onSubmit={(event) => { event.preventDefault(); onPrefs({ genre: new FormData(event.currentTarget).get("genre")?.toString().trim() ?? "" }); }}>
+            <label htmlFor="genre">Kind of music</label>
+            <input id="genre" name="genre" key={prefs.genre} defaultValue={prefs.genre} maxLength={80} placeholder="Any kind, or name one: jazz, lo-fi…" />
+            <button>Set</button>
+          </form>
+          <div className="energy">
+            <button disabled={personal || !config.provider || !prefs.cameraOn} onClick={() => { setPersonalNote(""); setPersonal(true); }}>
+              {personal ? "Writing a song about this moment…" : "Sing about this moment"}
+            </button>
+            <span role="status">
+              {personalNote || (!config.provider ? "Needs a music provider to be connected."
+                : !prefs.cameraOn ? "Turn the camera on so it can see the moment."
+                : personal ? "It takes a few minutes, then comes straight in."
+                : "A song about you: how you look, your mood, what you're doing. Only ever played to you.")}
+            </span>
           </div>
         </div>
 

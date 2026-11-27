@@ -11,7 +11,14 @@ const REFLECT_NO_SOONER = 15; // even when one is asked for early
 const ASK_EVERY = 3; // seconds between asking the server what is next
 
 /** What the listener has chosen for this session. */
-export interface Choices { instrumental: boolean; nudge: number }
+export interface Choices {
+  instrumental: boolean;
+  nudge: number;
+  genre: string; // the kind of music asked for, or "" for any
+  personal: boolean; // the next track should be a song about this moment
+  /** Called when a personal song is ready to play (true) or cannot be made (false). */
+  onPersonal?: (made: boolean) => void;
+}
 
 export interface Conductor {
   status: string; // one line on what the set is doing right now
@@ -36,9 +43,14 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
   const goalChanged = useRef(false);
   if (goalRef.current !== goal) [goalRef.current, goalChanged.current] = [goal, true];
   // A change of energy or vocals redirects the music just as a change of goal does.
-  const steer = `${choices.nudge}|${choices.instrumental}`;
+  const steer = `${choices.nudge}|${choices.instrumental}|${choices.genre}`;
   const steerRef = useRef(steer);
   if (steerRef.current !== steer) [steerRef.current, goalChanged.current] = [steer, true];
+  // Asking for a personal song redirects too. Its arrival switches the request off again, and that
+  // must not count as a change, or the song would be thrown away the moment it was ready.
+  const personalRef = useRef(choices.personal);
+  if (choices.personal && !personalRef.current) goalChanged.current = true;
+  personalRef.current = choices.personal;
 
   useEffect(() => {
     if (!setId) {
@@ -63,7 +75,8 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       wantReflection = false;
       setReflecting(true);
       try {
-        await reflect(setId, { ...latest.current.tracker.snapshot(REFLECT_EVERY), ...latest.current.choices });
+        const { nudge, instrumental, genre, personal } = latest.current.choices;
+        await reflect(setId, { ...latest.current.tracker.snapshot(REFLECT_EVERY), nudge, instrumental, genre, personal });
         void client.invalidateQueries({ queryKey: ["set"] });
       } catch (problem) {
         if (!stopped) setStatus(problem instanceof Error ? problem.message : "The reflection failed.");
@@ -77,10 +90,16 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       asking = true;
       lastAsk = Date.now();
       try {
-        const answer = await nextTrack(setId, mixer.liveBpm(), latest.current.choices);
+        const { nudge, instrumental, genre, personal } = latest.current.choices;
+        const answer = await nextTrack(setId, mixer.liveBpm(), { nudge, instrumental, genre, personal });
         if (stopped) return;
         if (answer.kind === "track") {
           if (playedHere.includes(answer.track.id)) return; // asked before the last play was recorded
+          if (personal && !answer.track.personal) return; // an earlier, ordinary track finished first: keep waiting for the personal one
+          if (answer.track.personal) {
+            latest.current.choices.onPersonal?.(true);
+            skipNow.current = true; // it was asked for now, so it comes in now
+          }
           queued = answer.track;
           nothingNew = "";
           setUpNext({ title: answer.track.title, detail: `${answer.track.bpm ? answer.track.bpm.toFixed(0) + " BPM · " : ""}${answer.from === "generated" ? "just made" : "from the library"}` });
@@ -94,6 +113,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
           setStatus("Reading the room for the next track…");
         } else {
           nothingNew = answer.message;
+          if (personal) latest.current.choices.onPersonal?.(false); // no provider, or the session's limit is reached
         }
       } catch (problem) {
         if (!stopped) setStatus(problem instanceof Error ? problem.message : "Could not get the next track.");
@@ -128,15 +148,16 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
         const track = queued;
         [queued, skipNow.current] = [null, false];
         void bringIn(track);
-      } else if (wanted && nothingNew) {
-        // Nothing new can be made, so replay what the library holds: the track played longest ago.
+      } else if (wanted && (nothingNew || latest.current.choices.personal)) {
+        // Nothing new can be made, or a personal song is still being written: rather than fall
+        // silent, replay what the library holds, the track played longest ago.
         const live = mixer.snapshot().liveTrackId;
         const again = latest.current.library.filter((track) => track.id !== live).sort((a, b) => playedHere.lastIndexOf(a.id) - playedHere.lastIndexOf(b.id))[0];
         skipNow.current = false;
         if (again) {
-          setStatus(`${nothingNew} Replaying "${again.title}".`);
+          setStatus(`${nothingNew || "Your song is still being written."} Replaying "${again.title}" meanwhile.`);
           void bringIn(again);
-        } else {
+        } else if (nothingNew) {
           setStatus(nothingNew);
         }
         nothingNew = "";
