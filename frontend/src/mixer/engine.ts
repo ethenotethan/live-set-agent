@@ -15,7 +15,7 @@ import type { LibraryTrack } from "../api";
 const MATCH_LIMIT = 0.06; // the most a track is sped up or slowed to match: 6%, about a semitone of pitch
 const BLEND_BEATS = 32; // length of a blend: eight bars
 const GLIDE_SECONDS = 10; // after a blend, how long the new track takes to settle back to its own tempo
-const LEAD_SECONDS = 14; // a transition ends this long before the old track does: endings fade or stop dead
+const LEAD_SECONDS = 5; // a transition ends this long before the old track does, to stay clear of its last notes
 const BASS_HZ = 180; // below this is "the bass" for the purposes of a swap
 const BASS_CUT_DB = -26;
 const OPEN_HZ = 10; // a high-pass filter down here lets everything through

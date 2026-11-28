@@ -493,7 +493,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		style = kind + ", " + style // the check-in strayed from the kind of music asked for: put it first for the generator
 	}
 	order := music.Request{Title: orText(text("title"), "Untitled"), Style: style, Description: text("description"),
-		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, ID: text("id")}
+		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, Seconds: s.Cfg.TrackSeconds, ID: text("id")}
 	working := &job{Title: order.Title, Started: time.Now()}
 	s.mu.Lock()
 	s.jobs[setID] = working
