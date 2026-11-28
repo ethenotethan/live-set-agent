@@ -123,6 +123,13 @@ input[type=range] { accent-color:var(--ember); }
 .cam strong { color:var(--ink); }
 .tile { width:128px; aspect-ratio:16/9; border-radius:8px; background:#0c0b0a; border:1px solid var(--line); flex:none; position:relative; overflow:hidden; }
 .tile video, .tile canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.pick { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:13px; color:var(--dim); }
+.pick select { flex:1; min-width:0; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+.addcam { margin-top:12px; font-size:13px; }
+.addcam summary { cursor:pointer; color:var(--dim); }
+.addcam form { display:grid; gap:8px; margin:10px 0; }
+.addcam input { padding:8px 10px; font-size:13px; border-radius:8px; }
+.addcam .between { align-items:center; gap:10px; margin-top:8px; overflow-wrap:anywhere; }
 .next { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
 .next li { display:flex; justify-content:space-between; gap:10px; }
 .next li span:last-child { color:var(--dim); font:12px var(--mono); white-space:nowrap; }

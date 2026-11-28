@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PoseLandmarker } from "@mediapipe/tasks-vision";
 import { BODY, digest, peopleLines, Timeline, type Second } from "./timeline";
+import { connectCamera } from "./whep";
 
-export type Source = "off" | "camera" | File;
+/**
+ * Where the picture comes from: nowhere, this computer's default camera, a particular camera plugged
+ * into it, a network camera reached through a bridge, or a video file.
+ */
+export type Source = "off" | "camera" | { device: string } | { network: string } | File;
 export type TrackerStatus = "off" | "starting" | "running" | "error";
 
 const ANALYSED_PER_SECOND = 8;
@@ -51,6 +56,7 @@ export function useTracker(video: React.RefObject<HTMLVideoElement>, overlay: Re
     }
     let stopped = false;
     let stream: MediaStream | null = null;
+    let hangUp = () => {};
     let fileUrl = "";
     let timer = 0;
     setStatus("starting");
@@ -58,12 +64,25 @@ export function useTracker(video: React.RefObject<HTMLVideoElement>, overlay: Re
 
     (async () => {
       const model = await poseModel();
-      if (source === "camera") {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      if (source === "camera" || "device" in source) {
+        const wanted = { width: { ideal: 1280 }, height: { ideal: 720 } };
+        const device = source === "camera" ? "" : source.device;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: device ? { ...wanted, deviceId: { exact: device } } : wanted, audio: false });
+        } catch (problem) {
+          // The chosen camera has been unplugged since it was picked: fall back to whichever one there is.
+          if (!device || !(problem instanceof DOMException) || problem.name !== "OverconstrainedError") throw problem;
+          stream = await navigator.mediaDevices.getUserMedia({ video: wanted, audio: false });
+        }
         if (stopped) return stream.getTracks().forEach((track) => track.stop());
         element.srcObject = stream;
+      } else if ("network" in source) {
+        const feed = await connectCamera(source.network);
+        hangUp = feed.close;
+        if (stopped) return hangUp();
+        element.srcObject = feed.stream;
       } else {
-        fileUrl = URL.createObjectURL(source);
+        fileUrl = URL.createObjectURL(source as File);
         element.src = fileUrl;
         element.loop = true;
       }
@@ -120,6 +139,7 @@ export function useTracker(video: React.RefObject<HTMLVideoElement>, overlay: Re
       const name = problem instanceof DOMException ? problem.name : "";
       setError(name === "NotAllowedError" ? "Camera access was not allowed. Allow it in the browser's site settings, then turn the camera on again."
         : name === "NotFoundError" ? "No camera was found."
+        : typeof source === "object" && "network" in source ? "The network camera could not be reached: " + (problem instanceof Error ? problem.message : String(problem)) + "."
         : "The tracker could not start: " + (problem instanceof Error ? problem.message : String(problem)));
       setStatus("error");
     });
@@ -128,6 +148,7 @@ export function useTracker(video: React.RefObject<HTMLVideoElement>, overlay: Re
       stopped = true;
       window.clearInterval(timer);
       stream?.getTracks().forEach((track) => track.stop());
+      hangUp();
       element.pause();
       element.srcObject = null;
       if (fileUrl) URL.revokeObjectURL(fileUrl);

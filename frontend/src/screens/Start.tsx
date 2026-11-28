@@ -3,7 +3,11 @@ import { GoalPicker } from "../components/Chrome";
 import { mixer } from "../mixer/engine";
 
 /** What the person chose before starting, kept while they move between screens. */
-export interface Prefs { goal: string; cameraOn: boolean; instrumental: boolean; genre: string }
+export interface Prefs {
+  goal: string; cameraOn: boolean; instrumental: boolean; genre: string;
+  /** Which camera to use: "" for the browser's default, "device:<id>" for one plugged in, "saved:<id>" for one on the account. */
+  camera: string;
+}
 
 // Stripe sends people back with ?billing=success before its webhook has necessarily arrived.
 export const justPaid = new URLSearchParams(window.location.search).get("billing") === "success";

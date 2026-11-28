@@ -665,3 +665,68 @@ func TestATrackComesRoundAgainAfterTenOthers(t *testing.T) {
 		t.Fatal("the backfill left an older track unmeasured")
 	}
 }
+
+func TestCamerasBelongToOneAccount(t *testing.T) {
+	h := start(t, nil)
+	ctx := context.Background()
+	alice, aliceCookie := h.user("alice")
+	bob, bobCookie := h.user("bob")
+	address := "http://127.0.0.1:1984/api/webrtc?src=living-room"
+
+	status, added := h.call(aliceCookie, "POST", "/api/cameras", map[string]string{"name": "Living room", "url": address})
+	if status != 201 || added["name"] != "Living room" || added["url"] != address {
+		t.Fatalf("add camera: %d %v", status, added)
+	}
+	id := added["id"].(string)
+
+	// Alice sees it; Bob sees nothing, and cannot remove it.
+	_, hers := h.call(aliceCookie, "GET", "/api/cameras", nil)
+	if list := hers["cameras"].([]any); len(list) != 1 || list[0].(map[string]any)["url"] != address {
+		t.Fatalf("alice's cameras: %v", hers)
+	}
+	if _, his := h.call(bobCookie, "GET", "/api/cameras", nil); len(his["cameras"].([]any)) != 0 {
+		t.Fatalf("bob sees alice's camera: %v", his)
+	}
+	if status, _ := h.call(bobCookie, "DELETE", "/api/cameras/"+id, nil); status != 404 {
+		t.Fatalf("bob removed alice's camera: %d", status)
+	}
+	// The database enforces the same, and stores neither the name nor the address in the clear.
+	var visible int
+	h.db.WithUser(ctx, bob, func(tx pgx.Tx) error { return tx.QueryRow(ctx, `select count(*) from cameras`).Scan(&visible) })
+	if visible != 0 {
+		t.Fatal("row-level security let bob read alice's camera")
+	}
+	if err := h.db.WithUser(ctx, bob, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `insert into cameras (user_id, name_enc, url_enc) values ($1::uuid, 'x', 'x')`, alice)
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "row-level security") {
+		t.Fatalf("bob added a camera to alice's account: %v", err)
+	}
+	var name, stored []byte
+	h.db.Pool.QueryRow(ctx, `select name_enc, url_enc from cameras where id = $1::uuid`, id).Scan(&name, &stored)
+	if bytes.Contains(name, []byte("Living")) || bytes.Contains(stored, []byte("127.0.0.1")) {
+		t.Fatal("the camera is stored in the clear")
+	}
+
+	// Addresses that are not web addresses, or that carry a password, are refused.
+	for _, bad := range []map[string]string{
+		{"name": "No address", "url": ""}, {"name": "", "url": address}, {"name": "RTSP", "url": "rtsp://192.168.1.5/stream1"},
+		{"name": "Password", "url": "http://admin:secret@192.168.1.5:1984/api/webrtc?src=x"}, {"name": "Script", "url": "javascript:alert(1)"},
+	} {
+		if status, _ := h.call(aliceCookie, "POST", "/api/cameras", bad); status != 400 {
+			t.Errorf("camera %v was accepted: %d", bad, status)
+		}
+	}
+
+	// Removing it works for its owner, and deleting the account takes its cameras with it.
+	if status, _ := h.call(aliceCookie, "DELETE", "/api/cameras/"+id, nil); status != 204 {
+		t.Fatalf("remove camera: %d", status)
+	}
+	h.call(aliceCookie, "POST", "/api/cameras", map[string]string{"name": "Again", "url": address})
+	h.call(aliceCookie, "DELETE", "/api/account", nil)
+	var left int
+	h.db.Pool.QueryRow(ctx, `select count(*) from cameras`).Scan(&left)
+	if left != 0 {
+		t.Fatalf("%d cameras left after the account was deleted", left)
+	}
+}

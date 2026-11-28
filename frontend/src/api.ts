@@ -16,6 +16,8 @@ export interface Reflection {
   goal_progress?: string | null; move?: string | null; track?: TrackRequest;
 }
 export interface Play { track_id: string; title: string; at: string }
+/** A network camera saved on the signed-in person's account. */
+export interface SavedCamera { id: string; name: string; url: string; created_at: string }
 export interface AccountStats { sessions: number; seconds: number; tracks: number; top_goal: string; top_goal_sessions: number }
 export interface CurrentSet {
   set: SetInfo | null; reflection?: Reflection | null; plays?: Play[];
@@ -104,6 +106,23 @@ export const useAccount = () => useQuery({ queryKey: ["account"], queryFn: () =>
 export function useDeleteAccount() {
   const client = useQueryClient();
   return useMutation({ mutationFn: () => call<void>("DELETE", "/api/account"), onSuccess: () => client.invalidateQueries() });
+}
+export const useCameras = () => useQuery({
+  queryKey: ["cameras"], queryFn: () => call<{ cameras: SavedCamera[] }>("GET", "/api/cameras").then((answer) => answer.cameras),
+});
+export function useAddCamera() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (camera: { name: string; url: string }) => call<SavedCamera>("POST", "/api/cameras", camera),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["cameras"] }),
+  });
+}
+export function useRemoveCamera() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<void>("DELETE", `/api/cameras/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["cameras"] }),
+  });
 }
 export function useUpload() {
   const client = useQueryClient();
