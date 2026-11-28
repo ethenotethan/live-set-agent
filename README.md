@@ -97,6 +97,22 @@ Suno is for one person's own machine only: its terms do not allow offering it to
   it. Row-level security hides it from every other user, so it cannot be listed, played or picked for
   anyone else. Its lyrics are not copied into the tracks table; they stay in the check-in, which is encrypted.
 
+## The animation
+
+Behind the track that is playing is one continuous picture, drawn in the browser on the graphics
+card (`frontend/src/visuals`). It never cuts or repeats. Three things drive it:
+
+- **The music**: bass swells the shapes, treble adds sparks, and each beat sends out a pulse (the
+  beat comes from the track's measured tempo, not a guess from the sound).
+- **The room**: the more people move the faster it flows; each person the camera sees is a glow
+  that follows them, and hands in the air brighten it. With the camera off it follows the music alone.
+- **The track**: its key sets the colours (neighbouring keys on the Camelot wheel are neighbouring
+  hues, so tracks that mix well look related), its energy the pace and detail, its mood the warmth.
+  A new track's look drifts in over a few seconds.
+
+Hover it for a full-screen button. It uses only numbers already in the browser, so nothing more is
+sent anywhere. People who ask their system for reduced motion get it without the flashes and sparks.
+
 ## Cameras
 
 The session's Camera card has a picker. It lists the cameras plugged into the computer, and any
