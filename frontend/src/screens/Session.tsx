@@ -10,6 +10,7 @@ import { mixer } from "../mixer/engine";
 import { clock, useConductor } from "../session/useConductor";
 import { useDevices } from "../tracker/useDevices";
 import { useTracker, type Source } from "../tracker/useTracker";
+import { Visuals } from "../visuals/Visuals";
 import type { Second } from "../tracker/timeline";
 import type { Prefs } from "./Start";
 
@@ -32,12 +33,6 @@ function useElapsed(since: string): number {
   }, []);
   return Math.max(0, (now - new Date(since).getTime()) / 1000);
 }
-
-// Heights for the equaliser bars: fixed, so they do not jump on every render.
-const bars = Array.from({ length: 44 }, (_, i) => ({
-  height: 25 + Math.round(70 * Math.abs(Math.sin(i * 0.47) * Math.cos(i * 0.19))),
-  delay: -i * 0.09, duration: 1.1 + (i % 5) * 0.14,
-}));
 
 export function Session({ set, current, config, prefs, onPrefs }: {
   set: SetInfo; current: CurrentSet; config: Config; prefs: Prefs; onPrefs: (change: Partial<Prefs>) => void;
@@ -115,9 +110,7 @@ export function Session({ set, current, config, prefs, onPrefs }: {
           <div className="meta">
             {track ? [track.style, deck?.bpm ? `${deck.bpm.toFixed(0)} BPM` : "", track.key].filter(Boolean).join(" · ") : conductor.status}
           </div>
-          <div className={"bars" + (deck?.playing && !view.paused ? "" : " resting")} aria-hidden="true">
-            {bars.map((bar, i) => <i key={i} style={{ height: `${bar.height}%`, animationDelay: `${bar.delay}s`, animationDuration: `${bar.duration}s` }} />)}
-          </div>
+          <Visuals track={track} second={prefs.cameraOn ? tracker.latest : null} resting={!deck?.playing || view.paused} />
           <div className="scrub" role="progressbar" aria-label="Track position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={deck?.duration ? Math.round((deck.position / deck.duration) * 100) : 0}>
             <i style={{ width: `${deck?.duration ? (deck.position / deck.duration) * 100 : 0}%` }} />
           </div>

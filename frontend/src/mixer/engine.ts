@@ -128,6 +128,7 @@ export function transposeKey(code: string, semitones: number): string {
 export class Mixer {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private decks: Deck[] = [];
   private cross = 0;
   private fade: { from: number; to: number; at: number; seconds: number } | null = null;
@@ -166,6 +167,11 @@ export class Mixer {
       limiter.attack.value = 0.003;
       limiter.release.value = 0.2;
       this.master.connect(limiter).connect(ctx.destination);
+      // A tap on what is being heard, for the animation. It only listens; nothing passes through it.
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+      this.analyser.smoothingTimeConstant = 0.6;
+      limiter.connect(this.analyser);
       this.decks = ([0, 1] as const).map((i) => {
         const deck: Deck = { i, track: null, buffer: null, source: null, playing: false, mark: neutralMark(),
           trim: ctx.createGain(), bass: ctx.createBiquadFilter(), sweep: ctx.createBiquadFilter(), vol: ctx.createGain(), xf: ctx.createGain(),
@@ -188,6 +194,17 @@ export class Mixer {
     if (this.ctx.state === "suspended" && !this.paused) void this.ctx.resume();
     return this.ctx;
   }
+  /** The spectrum of what is being heard right now, or null before the first click has started the audio. */
+  listen(): AnalyserNode | null { return this.paused ? null : this.analyser; }
+
+  /** How far through the current beat the live track is, 0 on the beat up to 1 just before the next; null when its tempo is not known. */
+  beatPhase(): number | null {
+    const deck = this.ctx && !this.paused ? this.live() : null;
+    if (!deck?.track?.bpm) return null;
+    const beats = ((this.posAt(deck, this.ctx!.currentTime) - (deck.track.first_beat ?? 0)) * deck.track.bpm) / 60;
+    return beats - Math.floor(beats);
+  }
+
   /** The mixed output before the limiter, for tests that want to listen in. */
   get output(): GainNode | null { return this.master; }
 
