@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { sendFeedback, useTracks, useUpdateSet, type Config, type CurrentSet, type SetInfo } from "../api";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { sendFeedback, useTracks, useUpdateSet, type Config, type CurrentSet, type SetInfo, useAddCamera, useCameras, useRemoveCamera } from "../api";
 import { goalLabel } from "../brand";
 import { SecondPanel } from "../components/Camera";
 import { GoalPicker } from "../components/Chrome";
@@ -8,7 +8,8 @@ import { MixerPanel } from "../components/MixerPanel";
 import { LibraryPanel, ReflectionPanel, RequestPanel } from "../components/Panels";
 import { mixer } from "../mixer/engine";
 import { clock, useConductor } from "../session/useConductor";
-import { useTracker } from "../tracker/useTracker";
+import { useDevices } from "../tracker/useDevices";
+import { useTracker, type Source } from "../tracker/useTracker";
 import type { Second } from "../tracker/timeline";
 import type { Prefs } from "./Start";
 
@@ -43,7 +44,21 @@ export function Session({ set, current, config, prefs, onPrefs }: {
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const tracker = useTracker(video, overlay, prefs.cameraOn ? "camera" : "off");
+  const saved = useCameras();
+  const addCamera = useAddCamera();
+  const removeCamera = useRemoveCamera();
+  // The address of the saved camera this device is set to use, once the account's cameras have loaded.
+  const networkAddress = prefs.camera.startsWith("saved:") ? saved.data?.find((camera) => camera.id === prefs.camera.slice(6))?.url : undefined;
+  const source = useMemo<Source>(() => {
+    if (!prefs.cameraOn) return "off";
+    if (prefs.camera.startsWith("device:")) return { device: prefs.camera.slice(7) };
+    if (prefs.camera.startsWith("saved:")) return networkAddress ? { network: networkAddress } : saved.isPending ? "off" : "camera";
+    return "camera";
+  }, [prefs.cameraOn, prefs.camera, networkAddress, saved.isPending]);
+  const tracker = useTracker(video, overlay, source);
+  const plugged = useDevices(tracker.status); // names appear once the camera has been allowed
+  const choices = [...plugged.map((device) => ({ value: `device:${device.id}`, label: device.label })),
+    ...(saved.data ?? []).map((camera) => ({ value: `saved:${camera.id}`, label: `${camera.name} (network)` }))];
   const tracks = useTracks(true);
   const updateSet = useUpdateSet();
   const [nudge, setNudge] = useState(0);
@@ -53,9 +68,9 @@ export function Session({ set, current, config, prefs, onPrefs }: {
   const [personalNote, setPersonalNote] = useState("");
   const conductor = useConductor(set, tracker, tracks.data ?? [], {
     instrumental: prefs.instrumental, nudge, genre: prefs.genre, personal,
-    onPersonal: (made) => {
+    onPersonal: (made, why) => {
       setPersonal(false);
-      setPersonalNote(made ? "" : "A song about this moment could not be made right now.");
+      setPersonalNote(made ? "" : why ?? "A song about this moment could not be made right now.");
     },
   });
   const view = useSyncExternalStore(mixer.subscribe, mixer.snapshot);
@@ -179,6 +194,35 @@ export function Session({ set, current, config, prefs, onPrefs }: {
                 <button className="link" onClick={() => onPrefs({ cameraOn: !prefs.cameraOn })}>{prefs.cameraOn ? "Turn camera off" : "Turn camera on"}</button>
               </div>
             </div>
+            {prefs.cameraOn && choices.length > 0 && (
+              <label className="pick">Camera
+                <select value={choices.some((choice) => choice.value === prefs.camera) ? prefs.camera : ""} onChange={(event) => onPrefs({ camera: event.target.value })}>
+                  <option value="">This computer's default camera</option>
+                  {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+                </select>
+              </label>
+            )}
+            <details className="addcam">
+              <summary>Network cameras on your account</summary>
+              {(saved.data ?? []).map((camera) => (
+                <div key={camera.id} className="kv between">
+                  <span>{camera.name} · {camera.url}</span>
+                  <button className="link danger" disabled={removeCamera.isPending} onClick={() => { removeCamera.mutate(camera.id); if (prefs.camera === `saved:${camera.id}`) onPrefs({ camera: "" }); }}>Remove</button>
+                </div>
+              ))}
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const form = event.currentTarget, fields = new FormData(form);
+                addCamera.mutate({ name: String(fields.get("name") ?? ""), url: String(fields.get("url") ?? "") },
+                  { onSuccess: (camera) => { form.reset(); onPrefs({ camera: `saved:${camera.id}`, cameraOn: true }); } });
+              }}>
+                <input name="name" aria-label="Camera name" placeholder="Name, for example Living room" maxLength={60} required />
+                <input name="url" aria-label="Stream address" placeholder="http://127.0.0.1:1984/api/webrtc?src=tapo" maxLength={500} required />
+                <button disabled={addCamera.isPending}>Save to my account</button>
+              </form>
+              {(addCamera.error ?? removeCamera.error) && <p className="error" role="alert">{(addCamera.error ?? removeCamera.error)!.message}</p>}
+              <p className="kv">For a room camera such as a Tapo. It is saved on your account, where only you can see it, and this browser connects to it directly through a small bridge program on your own network. The README explains the setup.</p>
+            </details>
           </div>
 
           <div className="card">

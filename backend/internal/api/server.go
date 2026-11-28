@@ -65,6 +65,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sets/{id}/plays", user(s.played))
 	mux.Handle("POST /api/sets/{id}/feedback", user(s.feedback))
 
+	mux.Handle("GET /api/cameras", user(s.cameras))
+	mux.Handle("POST /api/cameras", user(s.addCamera))
+	mux.Handle("DELETE /api/cameras/{id}", user(s.removeCamera))
+
 	mux.Handle("GET /api/account", user(s.account))
 	mux.Handle("GET /api/account/export", user(s.export))
 	mux.Handle("DELETE /api/account", user(s.deleteAccount))

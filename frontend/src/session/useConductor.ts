@@ -16,8 +16,8 @@ export interface Choices {
   nudge: number;
   genre: string; // the kind of music asked for, or "" for any
   personal: boolean; // the next track should be a song about this moment
-  /** Called when a personal song is ready to play (true) or cannot be made (false). */
-  onPersonal?: (made: boolean) => void;
+  /** Called when a personal song is ready to play, or with the reason it cannot be made. */
+  onPersonal?: (made: boolean, why?: string) => void;
 }
 
 export interface Conductor {
@@ -113,7 +113,11 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
           setStatus("Reading the room for the next track…");
         } else {
           nothingNew = answer.message;
-          if (personal) latest.current.choices.onPersonal?.(false); // no provider, or the session's limit is reached
+          if (personal) { // no provider, or the session's limit is reached
+            latest.current.choices.onPersonal?.(false, answer.need === "limit"
+              ? "This session has made all the new tracks it is allowed. End the session and start a new one to make more."
+              : "No music provider is connected, so a new song cannot be made.");
+          }
         }
       } catch (problem) {
         if (!stopped) setStatus(problem instanceof Error ? problem.message : "Could not get the next track.");

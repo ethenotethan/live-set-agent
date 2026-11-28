@@ -124,7 +124,10 @@ tracks when a change would move the room, and say in "move" why you did; hold a 
 const askedGenre = `GENRE. The listener chose the kind of music: "%s". This is not a suggestion. The track must be that
 kind of music: put it in "genre", and make it the first tag in "style". The goal and the scene decide the tempo, the
 energy and the mood of the track within that genre; they never change the genre. Find variety inside it instead: a
-different sub-style, different instruments, a different feel.`
+different sub-style, different instruments, a different feel.
+If what they wrote names an artist, a band or a song, do not repeat that name anywhere in your reply: music
+generators refuse requests that name artists or songs. Describe that sound instead (its genre, era, instruments,
+production and mood), use the description as the genre and style, and write wholly original lyrics and melody.`
 
 const personalRule = `The listener has asked for a song about themselves and this moment, and has agreed to be
 described. For the lyrics only, this replaces the rule above against describing people. When one person is in view,

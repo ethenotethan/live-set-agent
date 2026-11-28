@@ -97,6 +97,37 @@ Suno is for one person's own machine only: its terms do not allow offering it to
   it. Row-level security hides it from every other user, so it cannot be listed, played or picked for
   anyone else. Its lyrics are not copied into the tracks table; they stay in the check-in, which is encrypted.
 
+## Cameras
+
+The session's Camera card has a picker. It lists the cameras plugged into the computer, and any
+network cameras saved on the account.
+
+**A room camera, such as a TP-Link Tapo.** A network camera speaks RTSP, which browsers cannot play.
+A small bridge program on the same network, [go2rtc](https://github.com/AlexxIT/go2rtc), turns it into
+WebRTC, and the browser connects to the bridge directly. The picture never passes through this server.
+
+1. In the camera's own app, switch its stream on. For a Tapo: camera settings → Advanced Settings →
+   Camera Account, and create a username and password. Note the camera's IP address under Device Info.
+2. Download go2rtc for your computer from its releases page, and beside it make a `go2rtc.yaml`:
+
+   ```yaml
+   api:
+     listen: "127.0.0.1:1984"   # only this computer can reach the bridge
+     origin: "*"                # lets the page ask for the picture
+   streams:
+     tapo: "rtsp://CAMERA_USER:CAMERA_PASSWORD@CAMERA_IP:554/stream2"
+   ```
+
+   `stream2` is a Tapo's lighter picture, which is plenty for tracking; `stream1` is full resolution.
+3. Start it: `./go2rtc -config go2rtc.yaml`.
+4. In a session, open "Network cameras on your account", give it a name, and enter
+   `http://127.0.0.1:1984/api/webrtc?src=tapo`.
+
+The camera's name and address are saved on the account, encrypted, where only that user can see them,
+so it is there in any browser they sign in on. The camera's password stays in `go2rtc.yaml` on their own
+machine: an address with a password in it is refused. Because the address points at their own network,
+the camera only works from a computer on that network.
+
 ## Data and privacy
 
 - **Sign-in** is with Google. Sessions are a random cookie; only its hash is stored.
