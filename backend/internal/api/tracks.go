@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -14,6 +16,51 @@ import (
 	"github.com/ethenotethan/live-set-agent/backend/internal/library"
 	"github.com/ethenotethan/live-set-agent/backend/internal/reflect"
 )
+
+// Backfill measures the key, bars and phrases of tracks stored before those were measured, so the
+// mixer can treat old tracks like new ones. It runs once, in the background, when the server starts.
+// It works as the table owner: it is maintenance on the shared library, on nobody's behalf.
+func (s *Server) Backfill(ctx context.Context) {
+	rows, err := s.DB.Pool.Query(ctx, `select id::text, file, coalesce(asked_bpm, 0) from tracks where downbeat is null order by created_at limit 500`)
+	if err != nil {
+		log.Printf("backfill: %v", err)
+		return
+	}
+	type stored struct {
+		id, file string
+		asked    float64
+	}
+	waiting, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (stored, error) {
+		var one stored
+		err := row.Scan(&one.id, &one.file, &one.asked)
+		return one, err
+	})
+	if err != nil {
+		log.Printf("backfill: %v", err)
+		return
+	}
+	done := 0
+	for _, track := range waiting {
+		if ctx.Err() != nil {
+			return
+		}
+		measured, err := s.Library.Remeasure(ctx, track.file, track.asked)
+		if err != nil {
+			log.Printf("backfill %s: %v", track.id, err)
+			continue
+		}
+		if _, err := s.DB.Pool.Exec(ctx, `update tracks set bpm = $2, first_beat = $3, duration = $4, camelot = $5, downbeat = $6, phrase = $7,
+			key = case when $8 <> '' then $8 else key end where id = $1::uuid`,
+			track.id, measured.BPM, measured.FirstBeat, measured.Duration, measured.Camelot, measured.Downbeat, measured.Phrase, measured.Key); err != nil {
+			log.Printf("backfill %s: %v", track.id, err)
+			continue
+		}
+		done++
+	}
+	if len(waiting) > 0 {
+		log.Printf("backfill: measured key, bars and phrases for %d of %d older tracks", done, len(waiting))
+	}
+}
 
 func (s *Server) tracks(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

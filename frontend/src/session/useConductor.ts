@@ -91,7 +91,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       lastAsk = Date.now();
       try {
         const { nudge, instrumental, genre, personal } = latest.current.choices;
-        const answer = await nextTrack(setId, mixer.liveBpm(), { nudge, instrumental, genre, personal });
+        const answer = await nextTrack(setId, mixer.liveBpm(), { nudge, instrumental, genre, personal, playing_camelot: mixer.liveKey() });
         if (stopped) return;
         if (answer.kind === "track") {
           if (playedHere.includes(answer.track.id)) return; // asked before the last play was recorded
@@ -122,8 +122,8 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       }
     };
 
-    const bringIn = async (track: LibraryTrack) => {
-      const plan = await mixer.mixInto(track);
+    const bringIn = async (track: LibraryTrack, urgent = false) => {
+      const plan = await mixer.mixInto(track, urgent);
       if (!plan || stopped) return;
       playedHere.push(track.id);
       setStatus(`Playing "${track.title}".`);
@@ -143,11 +143,14 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       const cameraComing = latest.current.tracker.status === "starting" && Date.now() - began < 8000;
       if (!reflectingNow && !cameraComing && (since >= REFLECT_EVERY || (wantReflection && since >= REFLECT_NO_SOONER))) void look();
 
-      const wanted = skipNow.current || mixer.wantsNext();
+      const view = mixer.snapshot();
+      // A skip is acted on at once, but not while a transition is already scheduled or under way.
+      const skipping = skipNow.current && !view.transitioning && !view.busy;
+      const wanted = skipping || mixer.wantsNext();
       if (wanted && queued) {
         const track = queued;
         [queued, skipNow.current] = [null, false];
-        void bringIn(track);
+        void bringIn(track, skipping);
       } else if (wanted && (nothingNew || latest.current.choices.personal)) {
         // Nothing new can be made, or a personal song is still being written: rather than fall
         // silent, replay what the library holds, the track played longest ago.

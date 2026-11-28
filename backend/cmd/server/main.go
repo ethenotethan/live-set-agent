@@ -178,6 +178,8 @@ func run() error {
 		log.Print("billing: off (set the STRIPE_ values to charge)")
 	}
 
+	go server.Backfill(ctx)
+
 	httpServer := &http.Server{Addr: cfg.Addr, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

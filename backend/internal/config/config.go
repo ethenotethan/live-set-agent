@@ -41,6 +41,7 @@ type Config struct {
 	ReflectLimit      int    // most reflections one set may run
 	MusicProvider     string // "lyria", "suno-cli", "none" or "auto"
 	GenerateLimit     int    // most tracks one set may have generated
+	TrackSeconds      int    // how long a generated track is asked to be
 	GeminiAPIKey      string
 
 	StripeSecretKey     string // all three Stripe values together turn billing on
@@ -114,6 +115,7 @@ func Load() (Config, error) {
 		ReflectLimit:        envInt("REFLECT_LIMIT", 80),
 		MusicProvider:       env("MUSIC_PROVIDER", "auto"),
 		GenerateLimit:       envInt("GENERATE_LIMIT", 15),
+		TrackSeconds:        envInt("TRACK_SECONDS", 240),
 		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
 		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
 		S3Bucket:            os.Getenv("S3_BUCKET"),

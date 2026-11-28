@@ -27,6 +27,9 @@ export interface LibraryTrack {
   energy: "" | "low" | "medium" | "high"; mood: string; instrumental: boolean | null; // "" and null mean not known
   genre: string;
   personal: boolean; // made about this listener's own moment, and only ever played to them
+  camelot: string; // the measured key on the Camelot wheel, for example "8A"; "" when not known
+  downbeat: number | null; // seconds to the first beat of the first full bar
+  phrase: number | null; // seconds to the start of the first eight-bar phrase
 }
 export type Next =
   | { kind: "track"; track: LibraryTrack; from: "library" | "generated" }
@@ -119,7 +122,7 @@ export const recordPlay = (setId: string, trackId: string) => call<void>("POST",
 /** Say what the listener thought of a track this set played. */
 export const sendFeedback = (setId: string, trackId: string, liked: boolean) => call<void>("POST", `/api/sets/${setId}/feedback`, { track_id: trackId, liked });
 
-export async function nextTrack(setId: string, playingBpm: number, choices: { nudge: number; instrumental: boolean; genre: string; personal: boolean }): Promise<Next> {
+export async function nextTrack(setId: string, playingBpm: number, choices: { nudge: number; instrumental: boolean; genre: string; personal: boolean; playing_camelot: string }): Promise<Next> {
   try {
     const answer = await call<{ track?: LibraryTrack; from?: "library" | "generated"; title?: string; for_s?: number }>("POST", `/api/sets/${setId}/next`, { playing_bpm: playingBpm, ...choices });
     if (answer.track) return { kind: "track", track: answer.track, from: answer.from ?? "library" };

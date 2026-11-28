@@ -78,6 +78,7 @@ func (f *fakeProvider) Generate(_ context.Context, r music.Request) (music.Track
 
 type harness struct {
 	t      *testing.T
+	api    *Server
 	server *httptest.Server
 	db     *db.DB
 	engine *fakeEngine
@@ -104,8 +105,9 @@ func start(t *testing.T, payments *billing.Client) *harness {
 	tracks := library.New(files)
 	cfg := config.Config{PublicURL: "http://test", DevLogin: true, ReflectLimit: 3, GenerateLimit: 1, StaticDir: t.TempDir()}
 	h := &harness{t: t, db: database, engine: &fakeEngine{}, music: &fakeProvider{}}
-	h.server = httptest.NewServer((&Server{Cfg: cfg, DB: database, Box: box, Auth: auth.New(cfg, database, box),
-		Engine: h.engine, Provider: h.music, Library: tracks, Billing: payments}).Handler())
+	h.api = &Server{Cfg: cfg, DB: database, Box: box, Auth: auth.New(cfg, database, box),
+		Engine: h.engine, Provider: h.music, Library: tracks, Billing: payments}
+	h.server = httptest.NewServer(h.api.Handler())
 	t.Cleanup(h.server.Close)
 	return h
 }
@@ -608,5 +610,58 @@ func TestAChangeOfGenreIsNotAnsweredWithAnOldRequest(t *testing.T) {
 	}
 	if len(h.music.asked) != 1 || !strings.HasPrefix(h.music.asked[0].Style, "hip hop, ") {
 		t.Fatalf("the generator was asked for %+v", h.music.asked)
+	}
+}
+
+func TestATrackComesRoundAgainAfterTenOthers(t *testing.T) {
+	h := start(t, nil)
+	ctx := context.Background()
+	_, cookie := h.user("alice")
+	first := h.upload(cookie, "First", nil)
+	second := h.upload(cookie, "Second", nil)
+	third := h.upload(cookie, "Third", nil)
+	_, set := h.call(cookie, "POST", "/api/sets", map[string]string{"goal": ""})
+	id := set["id"].(string)
+	play := func(track string) {
+		if status, _ := h.call(cookie, "POST", "/api/sets/"+id+"/plays", map[string]string{"track_id": track}); status != 204 {
+			t.Fatalf("play: %d", status)
+		}
+	}
+	offered := func() string {
+		status, got := h.call(cookie, "POST", "/api/sets/"+id+"/next", map[string]any{"playing_bpm": 120})
+		if status != 200 {
+			return ""
+		}
+		return got["track"].(map[string]any)["id"].(string)
+	}
+
+	// Uploaded tracks are measured for key, bars and phrases as they arrive.
+	var camelot string
+	var downbeat, phrase *float64
+	h.db.Pool.QueryRow(ctx, `select camelot, downbeat, phrase from tracks where id = $1::uuid`, first).Scan(&camelot, &downbeat, &phrase)
+	if downbeat == nil || phrase == nil {
+		t.Fatalf("an uploaded track was not measured: camelot %q downbeat %v phrase %v", camelot, downbeat, phrase)
+	}
+
+	play(first)
+	for i := 0; i < 9; i++ { // nine more plays, of the other two
+		play([]string{second, third}[i%2])
+	}
+	if got := offered(); got != "" {
+		t.Fatalf("after 9 other plays something was offered (%s); all three were played within the last ten", got)
+	}
+	play(second)
+	if got := offered(); got != first {
+		t.Fatalf("after 10 other plays got %q, want the first track back (%s)", got, first)
+	}
+
+	// A track stored before the analysis existed is measured when the server starts.
+	if _, err := h.db.Pool.Exec(ctx, `update tracks set camelot = '', downbeat = null, phrase = null where id = $1::uuid`, third); err != nil {
+		t.Fatal(err)
+	}
+	h.api.Backfill(ctx)
+	h.db.Pool.QueryRow(ctx, `select downbeat, phrase from tracks where id = $1::uuid`, third).Scan(&downbeat, &phrase)
+	if downbeat == nil || phrase == nil {
+		t.Fatal("the backfill left an older track unmeasured")
 	}
 }

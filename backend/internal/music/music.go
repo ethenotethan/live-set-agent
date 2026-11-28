@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -20,6 +21,7 @@ type Request struct {
 	BPM          float64 // a request, not a guarantee; the library measures what comes back
 	Key          string
 	Instrumental bool
+	Seconds      int    // how long the track should be; 0 leaves it to the generator
 	ID           string // stable per request, so a retry does not pay for a second track
 }
 
@@ -79,9 +81,36 @@ func Select(s Settings) (Provider, error) {
 	return nil, fmt.Errorf("music provider %q is not available (ready: %s)", s.Choice, strings.Join(names, ", "))
 }
 
+// outline lays a track of the given length out as timestamped sections. Generators that are billed
+// per song and steered only by their prompt make short songs unless told otherwise, and a longer
+// song is the same price; an explicit length and a section plan are what they follow.
+func outline(seconds int) string {
+	sections := []struct {
+		name  string
+		share float64 // of the whole track
+	}{{"Intro", 0.08}, {"First section", 0.17}, {"Lift", 0.12}, {"Second section", 0.17}, {"Lift", 0.12},
+		{"Breakdown", 0.12}, {"Final lift", 0.13}, {"Outro", 0.09}}
+	stamp := func(at int) string { return fmt.Sprintf("%d:%02d", at/60, at%60) }
+	var b strings.Builder
+	at, share := 0, 0.0
+	for i, section := range sections {
+		share += section.share
+		end := int(math.Round(share * float64(seconds))) // whole seconds, rounded, so every machine agrees
+		if i == len(sections)-1 {
+			end = seconds
+		}
+		fmt.Fprintf(&b, "[%s - %s] %s\n", stamp(at), stamp(end), section.name)
+		at = end
+	}
+	return b.String()
+}
+
 // prompt writes a request as prose, for generators that take one text input.
 func prompt(r Request) string {
 	var b strings.Builder
+	if r.Seconds > 0 {
+		fmt.Fprintf(&b, "Create a song %d minutes and %d seconds long: the full length matters, do not end early. ", r.Seconds/60, r.Seconds%60)
+	}
 	fmt.Fprintf(&b, "%s. Style: %s.", strings.TrimSpace(r.Description), r.Style)
 	if r.BPM > 0 {
 		fmt.Fprintf(&b, " Tempo: %.0f BPM.", r.BPM)
@@ -91,8 +120,12 @@ func prompt(r Request) string {
 	}
 	if r.Instrumental || r.Lyrics == "" {
 		b.WriteString(" Instrumental, no vocals.")
-	} else {
-		fmt.Fprintf(&b, "\n\nLyrics:\n%s", r.Lyrics)
+	}
+	if r.Seconds > 0 {
+		fmt.Fprintf(&b, "\n\nStructure:\n%s", outline(r.Seconds))
+	}
+	if !r.Instrumental && r.Lyrics != "" {
+		fmt.Fprintf(&b, "\nLyrics (repeat the chorus and leave instrumental passages to fill the length):\n%s", r.Lyrics)
 	}
 	return b.String()
 }
