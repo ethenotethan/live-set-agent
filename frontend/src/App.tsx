@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { mayPlay, useConfig, useCurrentSet, useMe, type Config, type Me } from "./api";
+import { mayPlay, seesAdmin, useConfig, useCurrentSet, useMe, type Config, type Me } from "./api";
 import { TopBar } from "./components/Chrome";
 import { Account } from "./screens/Account";
+import { Admin } from "./screens/Admin";
 import { Session } from "./screens/Session";
 import { SignIn } from "./screens/SignIn";
 import { justPaid, Start, type Prefs } from "./screens/Start";
@@ -15,15 +16,16 @@ export function App() {
 }
 
 /** Which screen is showing, kept in the address so the back button works. */
-function useView(): ["home" | "account", (view: "home" | "account") => void] {
-  const read = () => (window.location.hash === "#account" ? "account" : "home");
-  const [view, setView] = useState<"home" | "account">(read);
+type View = "home" | "account" | "admin";
+function useView(): [View, (view: View) => void] {
+  const read = (): View => (window.location.hash === "#account" ? "account" : window.location.hash === "#admin" ? "admin" : "home");
+  const [view, setView] = useState<View>(read);
   useEffect(() => {
     const onChange = () => setView(read());
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
-  return [view, (next) => { window.location.hash = next === "account" ? "account" : ""; }];
+  return [view, (next) => { window.location.hash = next === "home" ? "" : next; }];
 }
 
 function Shell({ me, config }: { me: Me; config: Config }) {
@@ -38,13 +40,15 @@ function Shell({ me, config }: { me: Me; config: Config }) {
     setPrefs((before) => ({ ...before, ...next }));
   };
   const set = current.data?.set ?? null;
+  const admin = seesAdmin(me); // without the permission the admin page does not exist: its address shows the music
 
   return (
     <div className="app">
       <TopBar me={me} onHome={() => setView("home")} onAccount={() => setView("account")} />
-      {view === "account" && <Account config={config} me={me} onBack={() => setView("home")} />}
-      {/* The session stays mounted behind the account page, so the music and the camera carry on. */}
-      <div className="home" hidden={view === "account"}>
+      {view === "account" && <Account config={config} me={me} onBack={() => setView("home")} onAdmin={() => setView("admin")} />}
+      {view === "admin" && admin && <Admin onBack={() => setView("home")} />}
+      {/* The session stays mounted behind the account and admin pages, so the music and the camera carry on. */}
+      <div className="home" hidden={view === "account" || (view === "admin" && admin)}>
         {current.isPending ? <p className="centre muted">Loading…</p>
           : current.error ? <p className="centre error" role="alert">{current.error.message}</p>
           : set && current.data ? <Session key={set.id} set={set} current={current.data} config={config} prefs={prefs} onPrefs={change} />

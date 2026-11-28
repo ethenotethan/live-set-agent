@@ -63,3 +63,43 @@ jobs:
           done
           echo "The deploy finished, but https://$app.fly.dev/api/health did not answer. Check \`fly logs -a $app\`: the server refuses to start when a required setting is missing." >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+  # The admin service is its own Fly app, built from the same image. It deploys after the API, so
+  # the schema it expects is already in place (the API's release step runs the migrations).
+  admin:
+    needs: api
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: env.FLY_API_TOKEN != ''
+      - name: Stop here until the admin app exists
+        id: ready
+        run: |
+          app="$(sed -n 's/^app = "\(.*\)"/\1/p' backend/fly.admin.toml)"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          if [ -n "$FLY_API_TOKEN" ] && flyctl status -a "$app" >/dev/null 2>&1; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The Fly app $app does not exist yet (or FLY_API_TOKEN is not set), so the admin service was not deployed. The README says how to create it." >> "$GITHUB_STEP_SUMMARY"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy the admin service
+        if: steps.ready.outputs.go == 'true'
+        working-directory: backend
+        run: flyctl deploy --remote-only --config fly.admin.toml
+      - name: Check the admin service is answering
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          app="${{ steps.ready.outputs.app }}"
+          for attempt in $(seq 1 12); do
+            if curl -fsS -m 10 "https://$app.fly.dev/admin-api/health"; then
+              echo "The admin service at $app.fly.dev is answering." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The deploy finished, but https://$app.fly.dev/admin-api/health did not answer. Check \`fly logs -a $app\`." >> "$GITHUB_STEP_SUMMARY"
+          exit 1

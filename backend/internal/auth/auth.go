@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 
+	"github.com/ethenotethan/live-set-agent/backend/internal/access"
 	"github.com/ethenotethan/live-set-agent/backend/internal/config"
 	"github.com/ethenotethan/live-set-agent/backend/internal/db"
 	"github.com/ethenotethan/live-set-agent/backend/internal/secret"
@@ -76,9 +77,17 @@ func (a *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	var emailEnc, nameEnc []byte
 	var status string
 	var periodEnd *time.Time
+	var permissions []string
 	err := a.db.WithUser(r.Context(), UserID(r.Context()), func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `select email_enc, name_enc, subscription_status, subscription_period_end from users
-			where id = app_user_id()`).Scan(&emailEnc, &nameEnc, &status, &periodEnd)
+		if err := tx.QueryRow(r.Context(), `select email_enc, name_enc, subscription_status, subscription_period_end from users
+			where id = app_user_id()`).Scan(&emailEnc, &nameEnc, &status, &periodEnd); err != nil {
+			return err
+		}
+		// What this person's roles allow, so the page knows which doors to show. The services behind
+		// those doors check again for themselves.
+		var err error
+		permissions, err = access.Permissions(r.Context(), tx, UserID(r.Context()))
+		return err
 	})
 	if err != nil {
 		http.Error(w, `{"error":"Sign in first."}`, http.StatusUnauthorized)
@@ -88,7 +97,7 @@ func (a *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	name, _ := a.box.OpenString("users.name", nameEnc)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"id": UserID(r.Context()), "email": email, "name": name,
-		"subscription_status": status, "subscription_period_end": periodEnd})
+		"subscription_status": status, "subscription_period_end": periodEnd, "permissions": append([]string{}, permissions...)})
 }
 
 // DevLogin signs in as a local user without Google. It exists only when Google is not configured.

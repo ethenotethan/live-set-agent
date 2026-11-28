@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { mayPlay, useAccount, useBillingLink, useDeleteAccount, useLogout, type Config, type Me } from "../api";
+import { mayPlay, seesAdmin, useAccount, useBillingLink, useDeleteAccount, useLogout, type Config, type Me } from "../api";
 import { goalLabel } from "../brand";
 
 const listened = (seconds: number) => {
@@ -19,7 +19,7 @@ const planLine = (config: Config, me: Me): string => {
   }
 };
 
-export function Account({ config, me, onBack }: { config: Config; me: Me; onBack: () => void }) {
+export function Account({ config, me, onBack, onAdmin }: { config: Config; me: Me; onBack: () => void; onAdmin: () => void }) {
   const stats = useAccount();
   const manage = useBillingLink("portal");
   const subscribe = useBillingLink("checkout");
@@ -29,7 +29,7 @@ export function Account({ config, me, onBack }: { config: Config; me: Me; onBack
   const problem = manage.error ?? subscribe.error ?? logout.error ?? remove.error ?? stats.error;
   return (
     <div className="account">
-      <div className="row"><h1>Account</h1><span className="grow" /><button onClick={onBack}>Back to music</button></div>
+      <div className="row"><h1>Account</h1><span className="grow" />{seesAdmin(me) && <button onClick={onAdmin}>Admin dashboard</button>}<button onClick={onBack}>Back to music</button></div>
 
       <div className="card plan">
         <div className="grow">

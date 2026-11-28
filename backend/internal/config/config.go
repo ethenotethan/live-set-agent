@@ -43,7 +43,8 @@ type Config struct {
 	GenerateLimit     int    // most tracks one set may have generated
 	TrackSeconds      int    // how long a generated track is asked to be
 	GeminiAPIKey      string
-	Workers           int // tracks this server makes at once; 0 leaves that work to other servers
+	Workers           int     // tracks this server makes at once; 0 leaves that work to other servers
+	MusicPrice        float64 // dollars a generated track costs; only used to report cost
 
 	StripeSecretKey     string // all three Stripe values together turn billing on
 	StripeWebhookSecret string
@@ -95,7 +96,14 @@ func loadDotEnv() {
 	}
 }
 
-func Load() (Config, error) {
+// Load reads the settings for the listener-facing API.
+func Load() (Config, error) { return load(true) }
+
+// LoadService reads the settings for a program that shares the database but signs nobody in, such
+// as the admin service: it needs the database and the encryption key, not Google.
+func LoadService() (Config, error) { return load(false) }
+
+func load(signsIn bool) (Config, error) {
 	loadDotEnv()
 	port := env("PORT", "8770")
 	c := Config{
@@ -118,6 +126,7 @@ func Load() (Config, error) {
 		GenerateLimit:       envInt("GENERATE_LIMIT", 15),
 		TrackSeconds:        envInt("TRACK_SECONDS", 240),
 		Workers:             envInt("WORKERS", 2),
+		MusicPrice:          0.08,
 		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
 		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
 		S3Bucket:            os.Getenv("S3_BUCKET"),
@@ -129,13 +138,16 @@ func Load() (Config, error) {
 		StripePriceID:       os.Getenv("STRIPE_PRICE_ID"),
 		StripeTrialDays:     envInt("STRIPE_TRIAL_DAYS", 0),
 	}
+	if raw := os.Getenv("MUSIC_PRICE_USD"); raw != "" {
+		c.MusicPrice = envFloat("MUSIC_PRICE_USD")
+	}
 	c.TracksDir = env("TRACKS_DIR", filepath.Join(c.DataDir, "tracks"))
 	google := c.GoogleClientID != "" && c.GoogleClientSecret != ""
 	c.DevLogin = !google
 	if raw := os.Getenv("DEV_LOGIN"); raw != "" {
 		c.DevLogin = raw == "1" || raw == "true"
 	}
-	if !google && !c.DevLogin {
+	if signsIn && !google && !c.DevLogin {
 		return c, errors.New("no way to sign in: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or DEV_LOGIN=1")
 	}
 
@@ -145,7 +157,7 @@ func Load() (Config, error) {
 		switch {
 		case c.DatabaseURL == "":
 			return c, errors.New("production needs DATABASE_URL")
-		case !google || c.DevLogin:
+		case signsIn && (!google || c.DevLogin):
 			return c, errors.New("production needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and DEV_LOGIN off")
 		case !strings.HasPrefix(c.PublicURL, "https://"):
 			return c, errors.New("production needs PUBLIC_URL set to the site's https address")

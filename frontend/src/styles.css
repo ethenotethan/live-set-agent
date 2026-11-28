@@ -146,6 +146,21 @@ input[type=range] { accent-color:var(--ember); }
 .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
 .stat strong { font-size:26px; display:block; letter-spacing:-.01em; }
 
+/* admin */
+.admin { max-width:1120px; }
+.admin .row { gap:10px; }
+.stats.four .card { padding:16px 18px; }
+.admin th.n, .admin td.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.admin td { padding:7px 6px; white-space:nowrap; }
+.admin .scroll.wide { max-height:none; overflow-x:auto; }
+.admin .scroll.tall { max-height:460px; }
+.admin .kv { margin-top:10px; }
+.roles { display:inline-flex; gap:6px; }
+.chip { padding:2px 9px; border-radius:999px; font:11px var(--mono); color:var(--dim); }
+.chip[aria-pressed="true"] { color:var(--ember); border-color:var(--ember); }
+.admin .bad { color:var(--ember); font-weight:600; }
+@media (max-width:760px) { .stats.four { grid-template-columns:1fr 1fr; } }
+
 /* under the hood: the working detail, folded away */
 .hood { margin:0 28px 28px; border:1px solid var(--line); border-radius:12px; padding:0 18px; }
 .hood summary { cursor:pointer; padding:14px 0; color:var(--dim); font:12px var(--mono); letter-spacing:.08em; text-transform:uppercase; }
