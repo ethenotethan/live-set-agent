@@ -85,6 +85,25 @@ func TestBestKeepsToTheKindOfMusicAskedFor(t *testing.T) {
 	}
 }
 
+func TestBestPrefersAKeyThatMixes(t *testing.T) {
+	in := func(title, camelot string) Track {
+		made := track(title, 120, "", "", "", &yes)
+		made.Camelot = camelot
+		return made
+	}
+	library := []Track{in("Clashes", "2A"), in("A fifth up", "9A"), in("Unknown key", "")}
+	if got := title((Want{Instrumental: true, Camelot: "8A"}).Best(library, 120)); got != "A fifth up" {
+		t.Errorf("playing in 8A: picked %q, want the track a fifth away", got)
+	}
+	// A track whose key is not known ranks between one that mixes and one that clashes.
+	if got := title((Want{Instrumental: true, Camelot: "8A"}).Best(library[:1:1], 120)); got != "Clashes" {
+		t.Errorf("a clashing key should still be playable when it is all there is: picked %q", got)
+	}
+	if got := title((Want{Instrumental: true, Camelot: "8A"}).Best([]Track{in("Clashes", "2A"), in("Unknown key", "")}, 120)); got != "Unknown key" {
+		t.Errorf("picked %q, want the unknown key over the clashing one", got)
+	}
+}
+
 func TestOfKindMatchesWholePhrases(t *testing.T) {
 	cases := []struct {
 		asked, description string

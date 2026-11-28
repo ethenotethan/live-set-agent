@@ -371,7 +371,8 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		Nudge        int     `json:"nudge"`
 		Instrumental bool    `json:"instrumental"`
 		Genre        string  `json:"genre"`
-		Personal     bool    `json:"personal"` // the listener asked for a song about this moment
+		Camelot      string  `json:"playing_camelot"` // the key of what is playing now
+		Personal     bool    `json:"personal"`        // the listener asked for a song about this moment
 	}
 	if !read(w, r, 4<<10, &body) {
 		return
@@ -408,7 +409,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		goal = current.Goal
 		// The last check-in says what the next track should be like, whether or not it gets generated.
 		want := library.Want{Goal: goal, Playing: body.PlayingBPM, Nudge: clamp(body.Nudge, -2, 2), Instrumental: body.Instrumental,
-			Genre: clip(body.Genre, 80)}
+			Genre: clip(body.Genre, 80), Camelot: clip(body.Camelot, 3)}
 		asked, err := s.latestReflection(ctx, tx, setID, false)
 		if err != nil {
 			return err

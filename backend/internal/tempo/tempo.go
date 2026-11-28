@@ -23,6 +23,10 @@ type Result struct {
 	BPM       float64 `json:"bpm"`
 	FirstBeat float64 `json:"first_beat"` // seconds from the start to the first beat of the grid
 	Duration  float64 `json:"duration"`
+	Key       string  `json:"key"`      // for example "A minor"; "" when the track is not pitched enough to tell
+	Camelot   string  `json:"camelot"`  // the same key on the Camelot wheel, for example "8A"
+	Downbeat  float64 `json:"downbeat"` // seconds to the first beat of the first full bar
+	Phrase    float64 `json:"phrase"`   // seconds to the start of the first eight-bar phrase
 }
 
 // File decodes an audio file with ffmpeg and analyses it. hint is the tempo that was asked for, or 0.
@@ -82,7 +86,11 @@ func Analyse(samples []float32, hint float64) (Result, error) {
 	_, offset := comb(blur(kicks, 3), bpm)
 	beat := 60 / bpm
 	first := math.Mod((offset*hop+window/2)/rate, beat) // a frame's rise is heard about half a window in
-	return Result{BPM: round(bpm, 2), FirstBeat: round(first, 3), Duration: round(duration, 2)}, nil
+	result := Result{BPM: round(bpm, 2), FirstBeat: round(first, 3), Duration: round(duration, 2)}
+	heard := frames(samples)
+	result.Key, result.Camelot = key(heard)
+	result.Downbeat, result.Phrase = structure(heard, result.BPM, result.FirstBeat, duration)
+	return result, nil
 }
 
 // onsetEnvelopes says how sharply the sound gets louder, frame by frame, so drum hits stand out as

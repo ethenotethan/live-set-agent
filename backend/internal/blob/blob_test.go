@@ -76,6 +76,9 @@ func TestStoresPutAndServeWithRanges(t *testing.T) {
 		if err := store.Put(context.Background(), "a.mp3", []byte("0123456789"), "audio/mpeg"); err != nil {
 			t.Fatalf("%s put: %v", store.Name(), err)
 		}
+		if back, err := store.Get(context.Background(), "a.mp3"); err != nil || string(back) != "0123456789" {
+			t.Errorf("%s get: %q %v", store.Name(), back, err)
+		}
 		for ask, want := range map[string]string{"": "0123456789", "bytes=2-5": "2345"} {
 			request := httptest.NewRequest("GET", "/", nil)
 			if ask != "" {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 type Store interface {
 	Name() string
 	Put(ctx context.Context, name string, data []byte, contentType string) error
+	Get(ctx context.Context, name string) ([]byte, error)
 	// Serve streams a file to the browser, honouring Range requests so playback can seek.
 	Serve(w http.ResponseWriter, r *http.Request, name string)
 }
@@ -61,6 +63,10 @@ func (d *disk) Put(_ context.Context, name string, data []byte, _ string) error 
 	return os.WriteFile(filepath.Join(d.dir, filepath.Base(name)), data, 0o600)
 }
 
+func (d *disk) Get(_ context.Context, name string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(d.dir, filepath.Base(name)))
+}
+
 func (d *disk) Serve(w http.ResponseWriter, r *http.Request, name string) {
 	http.ServeFile(w, r, filepath.Join(d.dir, filepath.Base(name)))
 }
@@ -75,6 +81,15 @@ func (b *bucket) Name() string { return "bucket:" + b.bucket }
 func (b *bucket) Put(ctx context.Context, name string, data []byte, contentType string) error {
 	_, err := b.client.PutObject(ctx, b.bucket, name, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: contentType})
 	return err
+}
+
+func (b *bucket) Get(ctx context.Context, name string) ([]byte, error) {
+	object, err := b.client.GetObject(ctx, b.bucket, name, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer object.Close()
+	return io.ReadAll(object)
 }
 
 func (b *bucket) Serve(w http.ResponseWriter, r *http.Request, name string) {

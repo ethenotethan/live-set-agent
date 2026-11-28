@@ -17,18 +17,30 @@ make us happy, or any sentence you type.
    agent: the steps never change, so each snapshot is one bounded call.
 3. **The next track comes from the library first.** Every track is stored with its measured tempo, the
    goal it was made for, its energy (low, medium or high), its mood in a few words, and whether it has
-   singing. The server takes the tracks this set has not played, that the listener has never marked
+   singing. The server takes the tracks this set has not played recently, that the listener has never marked
    "not for me", and that are within 8 BPM of one tempo step toward the goal. It rules out any with
    singing when the listener asked for none, and any at the opposite end of the energy scale from what
    the last check-in asked for. The rest are ranked on energy, goal, mood, vocals and tempo, and the
-   best one plays. Only when nothing is left does it ask a music provider to make the requested track,
+   best one plays. A track a session has already played may come round again once ten others have
+   played since. Only when nothing is left does it ask a music provider to make the requested track,
    which then joins the library for everyone.
-4. **The mixer brings it in.** Each track's tempo and beat are measured from the audio, and every track
-   is brought to the same loudness. When the tempos are within 6%, the next track is *blended*: matched
-   to the one playing, started on its beat with its bass turned down, the bass swapped from the old
-   track to the new half-way through, and the old track thinned out as it fades over 32 beats; the new
-   one then eases back to its own tempo. When the tempos are further apart, the old track is *echoed
-   out*: its last two beats repeat and thin into a fading tail, and the new track drops in on the beat.
+4. **The mixer brings it in, the way a DJ would.** As each track is stored, the server measures its
+   tempo and beat, its key (placed on the Camelot wheel), where its bars begin, and where its
+   eight-bar phrases begin. The mixer works from those:
+   - **Beatmatching.** Both tracks at one tempo with beats together. A track is sped up or slowed by at
+     most a semitone's worth, because without time-stretching a change of speed is a change of pitch.
+   - **Phrasing.** A transition starts on the playing track's phrase boundary, and the new track starts
+     from the first beat of its first bar. A skip uses the next bar instead of waiting.
+   - **Harmonic mixing.** Two keys mix when they are the same, relatives, or a fifth apart. The speed
+     change's effect on the key is allowed for, and keys that clash are never left playing together.
+   - **EQ.** The new track comes in without its bass, and the bass changes hands in one beat.
+   - **Levels.** Every track is brought to the same loudness, and a limiter catches the peaks.
+
+   From those it picks a transition: a **blend** (tempos match, keys mix: eight bars together); a
+   **swap** (tempos match, keys clash: only the new track's hi-hats ride, then the two change places on
+   the "one"); and, when the tempos are too far apart to match, an **echo-out** for calm music, a **cue
+   stutter** for high energy, a **scratch** for hip hop and its relatives, or a **brake** otherwise.
+   The picker also prefers a next track whose key mixes with the one playing.
 
 ## The screens
 

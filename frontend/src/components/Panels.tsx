@@ -50,17 +50,17 @@ export function LibraryPanel({ tracks, plays, uploads }: { tracks: LibraryTrack[
       <h2>Track library</h2>
       <div className="scroll">
         <table>
-          <thead><tr><th>Track</th><th>Measured BPM</th><th>Energy</th><th>Mood</th><th>Vocals</th><th>Key</th><th>Length</th><th>From</th></tr></thead>
+          <thead><tr><th>Track</th><th>Measured BPM</th><th>Energy</th><th>Mood</th><th>Vocals</th><th>Key</th><th>Camelot</th><th>Length</th><th>From</th></tr></thead>
           <tbody>
             {tracks.map((track) => (
               <tr key={track.id}>
                 <td>{track.title} {played.has(track.id) && <span className="pill">played</span>}</td>
                 <td>{track.bpm ? track.bpm.toFixed(1) : "not found"}</td><td>{track.energy || "–"}</td><td>{track.mood || "–"}</td>
-                <td>{track.instrumental == null ? "–" : track.instrumental ? "none" : "sung"}</td><td>{track.key}</td>
+                <td>{track.instrumental == null ? "–" : track.instrumental ? "none" : "sung"}</td><td>{track.key}</td><td>{track.camelot || "–"}</td>
                 <td>{track.duration ? clock(track.duration) : ""}</td><td>{track.source}</td>
               </tr>
             ))}
-            {!tracks.length && <tr><td colSpan={8} className="muted">The library is empty. Tracks appear here as they are made{uploads ? ", or add your own below" : ""}.</td></tr>}
+            {!tracks.length && <tr><td colSpan={9} className="muted">The library is empty. Tracks appear here as they are made{uploads ? ", or add your own below" : ""}.</td></tr>}
           </tbody>
         </table>
       </div>

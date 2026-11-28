@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -38,15 +39,18 @@ type Track struct {
 	Instrumental *bool     `json:"instrumental"` // null when it is not known whether there is singing
 	Genre        string    `json:"genre"`        // a word or two
 	Personal     bool      `json:"personal"`     // made about one listener's own moment, and only ever played to them
+	Camelot      string    `json:"camelot"`      // the measured key on the Camelot wheel, or ""
+	Downbeat     *float64  `json:"downbeat"`     // seconds to the first beat of the first full bar
+	Phrase       *float64  `json:"phrase"`       // seconds to the start of the first eight-bar phrase
 	File         string    `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, energy, mood, instrumental, genre, private_to is not null, file, created_at`
+const columns = `id::text, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, energy, mood, instrumental, genre, private_to is not null, camelot, downbeat, phrase, file, created_at`
 
 func scan(row pgx.Row) (Track, error) {
 	var t Track
-	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.Energy, &t.Mood, &t.Instrumental, &t.Genre, &t.Personal, &t.File, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Style, &t.Goal, &t.Key, &t.Lyrics, &t.AskedBPM, &t.BPM, &t.FirstBeat, &t.Duration, &t.Source, &t.Energy, &t.Mood, &t.Instrumental, &t.Genre, &t.Personal, &t.Camelot, &t.Downbeat, &t.Phrase, &t.File, &t.CreatedAt)
 	return t, err
 }
 
@@ -82,10 +86,19 @@ func (l *Library) Store(ctx context.Context, audio []byte, extension string, ask
 		return "", nil, err
 	}
 	file = hex.EncodeToString(name) + "." + extension
-	// The analysis reads a file, so the audio rests in a temporary one for as long as that takes.
+	// A track that cannot be measured still plays; it just is not beat-matched.
+	if result, err := measure(audio, extension, askedBPM); err == nil {
+		measured = &result
+	}
+	return file, measured, l.store.Put(ctx, file, audio, contentTypes[extension])
+}
+
+// measure analyses audio held in memory. The analysis reads a file, so the audio rests in a temporary
+// one for as long as that takes.
+func measure(audio []byte, extension string, askedBPM float64) (tempo.Result, error) {
 	scratch, err := os.CreateTemp("", "track-*."+extension)
 	if err != nil {
-		return "", nil, err
+		return tempo.Result{}, err
 	}
 	defer os.Remove(scratch.Name())
 	_, err = scratch.Write(audio)
@@ -93,13 +106,18 @@ func (l *Library) Store(ctx context.Context, audio []byte, extension string, ask
 		err = closeErr
 	}
 	if err != nil {
-		return "", nil, err
+		return tempo.Result{}, err
 	}
-	// A track that cannot be measured still plays; it just is not beat-matched.
-	if result, err := tempo.File(scratch.Name(), askedBPM); err == nil {
-		measured = &result
+	return tempo.File(scratch.Name(), askedBPM)
+}
+
+// Remeasure analyses a track that is already stored, for tracks added before an analysis existed.
+func (l *Library) Remeasure(ctx context.Context, file string, askedBPM float64) (tempo.Result, error) {
+	audio, err := l.store.Get(ctx, file)
+	if err != nil {
+		return tempo.Result{}, err
 	}
-	return file, measured, l.store.Put(ctx, file, audio, contentTypes[extension])
+	return measure(audio, strings.TrimPrefix(filepath.Ext(file), "."), askedBPM)
 }
 
 func Insert(ctx context.Context, tx pgx.Tx, n Draft, file string, measured *tempo.Result) (Track, error) {
@@ -107,13 +125,19 @@ func Insert(ctx context.Context, tx pgx.Tx, n Draft, file string, measured *temp
 	if n.AskedBPM > 0 {
 		asked = &n.AskedBPM
 	}
+	var downbeat, phrase *float64
+	camelot := ""
 	if measured != nil {
 		bpm, first, duration = &measured.BPM, &measured.FirstBeat, &measured.Duration
+		downbeat, phrase, camelot = &measured.Downbeat, &measured.Phrase, measured.Camelot
+		if measured.Key != "" {
+			n.Key = measured.Key // the key that was heard, not the one that was asked for
+		}
 	}
 	return scan(tx.QueryRow(ctx, `
-		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, energy, mood, instrumental, genre, private_to)
-		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, case when $16 then app_user_id() end) returning `+columns,
-		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file, Energy(n.Energy), n.Mood, n.Instrumental, n.Genre, n.Private))
+		insert into tracks (created_by, title, style, goal, key, lyrics, asked_bpm, bpm, first_beat, duration, source, file, energy, mood, instrumental, genre, private_to, camelot, downbeat, phrase)
+		values (app_user_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, case when $16 then app_user_id() end, $17, $18, $19) returning `+columns,
+		n.Title, n.Style, n.Goal, n.Key, n.Lyrics, asked, bpm, first, duration, n.Source, file, Energy(n.Energy), n.Mood, n.Instrumental, n.Genre, n.Private, camelot, downbeat, phrase))
 }
 
 func List(ctx context.Context, tx pgx.Tx) ([]Track, error) {
@@ -161,6 +185,7 @@ type Want struct {
 	Energy       string  // what the last check-in asked the next track to be: low, medium, high or ""
 	Mood         string  // and its mood, in a few words
 	Genre        string  // the kind of music the listener asked for, in their words; "" leaves it open
+	Camelot      string  // the key of what is playing now, on the Camelot wheel; "" when not known
 }
 
 var energyLevel = map[string]int{"low": 0, "medium": 1, "high": 2}
@@ -217,6 +242,15 @@ func (w Want) score(t Track, wantedBPM float64) float64 {
 	}
 	score += 2 * shared(w.Mood, t.Mood)
 	score += 3 * OfKind(w.Genre, t.Genre+" "+t.Style)
+	// Harmonic mixing: a track in the same key as the one playing, its relative, or a fifth away will
+	// sit with it; any other key will clash while the two overlap.
+	if w.Camelot != "" && t.Camelot != "" {
+		if tempo.Compatible(w.Camelot, t.Camelot) {
+			score += 2
+		} else {
+			score--
+		}
+	}
 	if t.Instrumental != nil && *t.Instrumental == w.Instrumental {
 		score++
 	}
@@ -301,9 +335,13 @@ func abs(n int) int {
 	return n
 }
 
+// Rest is how many other tracks a set plays before one it has already played may come round again.
+// Without this a long session would never reuse anything, and would keep paying for new tracks.
+const Rest = 10
+
 // Pick chooses the next track for a set from what the library already holds. The query keeps the
-// tracks this set has not played, that the listener has never marked "not for me", and that are
-// close to the wanted tempo. Of those, the ones that fit the listener's choices are ranked, and the
+// tracks this set has not played in its last Rest plays, that the listener has never marked "not
+// for me", and that are close to the wanted tempo. Of those, the ones that fit the listener's choices are ranked, and the
 // best is returned. It returns nil when nothing fits, which is the cue to generate.
 func Pick(ctx context.Context, tx pgx.Tx, setID string, want Want) (*Track, error) {
 	wantedBPM := Wanted(want.Goal, want.Playing)
@@ -312,10 +350,11 @@ func Pick(ctx context.Context, tx pgx.Tx, setID string, want Want) (*Track, erro
 	}
 	rows, err := tx.Query(ctx, `
 		select `+columns+` from tracks t
-		where not exists (select from plays p where p.set_id = $1::uuid and p.track_id = t.id)
+		where t.id not in (select p.track_id from plays p where p.set_id = $1::uuid order by p.started_at desc limit $4)
 		  and not exists (select from plays d where d.track_id = t.id and d.feedback = -1)
 		  and ($2::float8 = 0 or abs(t.bpm - $2::float8) <= $3::float8)
-		order by t.created_at desc limit 500`, setID, wantedBPM, Reach)
+		order by (select max(p.started_at) from plays p where p.set_id = $1::uuid and p.track_id = t.id) nulls first, t.created_at desc
+		limit 500`, setID, wantedBPM, Reach, Rest)
 	if err != nil {
 		return nil, err
 	}
@@ -326,8 +365,8 @@ func Pick(ctx context.Context, tx pgx.Tx, setID string, want Want) (*Track, erro
 	return want.Best(candidates, wantedBPM), nil
 }
 
-// Best returns the highest-scoring candidate that fits, or nil. Candidates arrive newest first, and
-// a tie goes to the newer one.
+// Best returns the highest-scoring candidate that fits, or nil. Candidates arrive with the ones this
+// set has never played first, then the ones it played longest ago, and a tie goes to the earlier one.
 func (w Want) Best(candidates []Track, wantedBPM float64) *Track {
 	var best *Track
 	top := math.Inf(-1)
