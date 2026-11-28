@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -89,11 +90,15 @@ func outline(seconds int) string {
 		share float64 // of the whole track
 	}{{"Intro", 0.08}, {"First section", 0.17}, {"Lift", 0.12}, {"Second section", 0.17}, {"Lift", 0.12},
 		{"Breakdown", 0.12}, {"Final lift", 0.13}, {"Outro", 0.09}}
-	stamp := func(at float64) string { return fmt.Sprintf("%d:%02d", int(at)/60, int(at)%60) }
+	stamp := func(at int) string { return fmt.Sprintf("%d:%02d", at/60, at%60) }
 	var b strings.Builder
-	at := 0.0
-	for _, section := range sections {
-		end := at + section.share*float64(seconds)
+	at, share := 0, 0.0
+	for i, section := range sections {
+		share += section.share
+		end := int(math.Round(share * float64(seconds))) // whole seconds, rounded, so every machine agrees
+		if i == len(sections)-1 {
+			end = seconds
+		}
 		fmt.Fprintf(&b, "[%s - %s] %s\n", stamp(at), stamp(end), section.name)
 		at = end
 	}
