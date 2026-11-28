@@ -234,20 +234,60 @@ talk to one address and cookies work without cross-site settings.
 4. **Deploys on merge.** Add `FLY_API_TOKEN` to this repository's secrets. A merge to `main` then runs
    the tests and deploys the API (`.github/workflows/deploy.yml`); Vercel deploys the frontend itself.
 
-## Admin dashboard
+## Admin dashboard and access control
 
 Account → **Admin dashboard** shows, across every account: users (total, new, active), listening
 time and sessions, cost by period and by day (check-ins plus generated tracks), the library and how
-much of what is played was reused, the generation queue, and a row per account.
+much of what is played was reused, the generation queue, and a row per account. The button and the
+page exist only for people who have been given access.
 
-It answers only people who signed in with an address listed in `ADMIN_EMAILS` (comma-separated);
-anyone else gets "not found". On a hosted server set it with `fly secrets set ADMIN_EMAILS=you@example.com`.
-On your own machine with no Google sign-in, the one local user is the admin.
+**Who may see it is data, not configuration.** Four tables (migration `000009`):
+
+| Table | Holds |
+| --- | --- |
+| `roles` | `admin`, `analyst` |
+| `permissions` | `admin.overview.read`, `admin.roles.manage` |
+| `role_permissions` | what each role allows: `admin` both, `analyst` reading only |
+| `user_roles` | who holds which role, who granted it, and when |
+
+Code asks whether a user holds a *permission* (package `access`), never whether they are an admin,
+so what a role allows can change in a migration without touching code.
+
+**The first admin is made from the command line**, after they have signed in to the app once:
+
+```sh
+# hosted
+fly ssh console -a live-set-agent-admin -C "/admin grant you@example.com admin"
+# on your own machine, with the API server running
+cd backend && go run ./cmd/admin grant dev:local admin
+```
+
+After that, an admin gives and takes roles in the People table on the dashboard. `admin roles` lists
+who holds what; `admin revoke <who> <role>` takes one away. Nobody can take their own role away in
+the app.
+
+**It is a separate service.** `cmd/admin` is its own program with its own Fly app
+(`backend/fly.admin.toml`); the listener-facing API has no admin endpoints. The page reaches it at
+`/admin-api/*`, which Vercel forwards. It shares the database and the sign-in cookie, so an admin
+signs in once, in the app. Its queries run as the database role `app_admin`, which can read across
+accounts and change `user_roles`, and nothing else. On your own machine the API server serves
+`/admin-api` too, so there is one thing to start.
 
 It reports counts, times and costs. It never opens what a camera saw, a goal, a story or a lyric;
 the only personal detail on it is each account's email address. Cost is an estimate: check-ins use the
 token prices in `INFERENCE_PRICE_IN` and `INFERENCE_PRICE_OUT` (zero if those are not set), and each
 generated track is counted at `MUSIC_PRICE_USD` (default 0.08).
+
+To set the admin service up on Fly, once:
+
+```sh
+cd backend
+fly apps create live-set-agent-admin
+fly secrets set -a live-set-agent-admin DATABASE_URL=... DATA_KEY=... PUBLIC_URL=https://your-site   # the API's values
+fly deploy --config fly.admin.toml
+```
+
+Merges to main deploy it after the API from then on.
 
 ## Running more than one server
 

@@ -38,3 +38,18 @@ func (d *DB) WithUser(ctx context.Context, userID string, fn func(tx pgx.Tx) err
 		return fn(tx)
 	})
 }
+
+// AsAdmin runs fn in a transaction as the role the admin service works as: it can read across
+// accounts and change who holds which role, and nothing else. The setting ends with the transaction.
+func (d *DB) AsAdmin(ctx context.Context, readOnly bool, fn func(tx pgx.Tx) error) error {
+	options := pgx.TxOptions{}
+	if readOnly {
+		options = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly} // every number from the same moment
+	}
+	return pgx.BeginTxFunc(ctx, d.Pool, options, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `set local role app_admin`); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ethenotethan/live-set-agent/backend/internal/admin"
 	"github.com/ethenotethan/live-set-agent/backend/internal/api"
 	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
 	"github.com/ethenotethan/live-set-agent/backend/internal/billing"
@@ -114,6 +115,12 @@ func run() error {
 		}
 		defer stopLocal()
 		url = local
+		// Other programs on this machine (the admin tool) find the local database through this note.
+		note := filepath.Join(cfg.DataDir, "postgres.url")
+		if err := os.WriteFile(note, []byte(local+"\n"), 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(note)
 	}
 	// A hosted server never changes the schema as it starts: that is the release step's job
 	// (`server migrate up`), and here it only confirms the schema is the one it was built for.
@@ -189,7 +196,17 @@ func run() error {
 	}()
 	log.Printf("generation workers: %d", cfg.Workers)
 
-	httpServer := &http.Server{Addr: cfg.Addr, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	handler := server.Handler()
+	if !cfg.Production {
+		// On a hosted server the admin service is a separate program with its own address (cmd/admin).
+		// On your own machine it is served from here too, so there is one thing to start.
+		adminService := &admin.Service{Cfg: cfg, DB: database, Box: box, Auth: server.Auth}
+		both := http.NewServeMux()
+		both.Handle("/admin-api/", adminService.Handler())
+		both.Handle("/", handler)
+		handler = both
+	}
+	httpServer := &http.Server{Addr: cfg.Addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

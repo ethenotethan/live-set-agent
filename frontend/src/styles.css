@@ -155,6 +155,9 @@ input[type=range] { accent-color:var(--ember); }
 .admin .scroll.wide { max-height:none; overflow-x:auto; }
 .admin .scroll.tall { max-height:460px; }
 .admin .kv { margin-top:10px; }
+.roles { display:inline-flex; gap:6px; }
+.chip { padding:2px 9px; border-radius:999px; font:11px var(--mono); color:var(--dim); }
+.chip[aria-pressed="true"] { color:var(--ember); border-color:var(--ember); }
 .admin .bad { color:var(--ember); font-weight:600; }
 @media (max-width:760px) { .stats.four { grid-template-columns:1fr 1fr; } }
 

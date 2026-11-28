@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { mayPlay, useConfig, useCurrentSet, useMe, type Config, type Me } from "./api";
+import { mayPlay, seesAdmin, useConfig, useCurrentSet, useMe, type Config, type Me } from "./api";
 import { TopBar } from "./components/Chrome";
 import { Account } from "./screens/Account";
 import { Admin } from "./screens/Admin";
@@ -40,14 +40,15 @@ function Shell({ me, config }: { me: Me; config: Config }) {
     setPrefs((before) => ({ ...before, ...next }));
   };
   const set = current.data?.set ?? null;
+  const admin = seesAdmin(me); // without the permission the admin page does not exist: its address shows the music
 
   return (
     <div className="app">
       <TopBar me={me} onHome={() => setView("home")} onAccount={() => setView("account")} />
       {view === "account" && <Account config={config} me={me} onBack={() => setView("home")} onAdmin={() => setView("admin")} />}
-      {view === "admin" && me.admin && <Admin onBack={() => setView("home")} />}
+      {view === "admin" && admin && <Admin onBack={() => setView("home")} />}
       {/* The session stays mounted behind the account and admin pages, so the music and the camera carry on. */}
-      <div className="home" hidden={view !== "home" && !(view === "admin" && !me.admin)}>
+      <div className="home" hidden={view === "account" || (view === "admin" && admin)}>
         {current.isPending ? <p className="centre muted">Loading…</p>
           : current.error ? <p className="centre error" role="alert">{current.error.message}</p>
           : set && current.data ? <Session key={set.id} set={set} current={current.data} config={config} prefs={prefs} onPrefs={change} />

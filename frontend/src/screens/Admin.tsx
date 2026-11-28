@@ -1,4 +1,4 @@
-import { useAdmin, type AdminOverview } from "../api";
+import { useAdmin, useSetRole, type AdminOverview } from "../api";
 
 const money = (usd: number) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`);
 const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} m` : `${h.toFixed(1)} h`);
@@ -10,7 +10,7 @@ const ago = (iso: string) => {
   return `${Math.round(minutes / 1440)} d ago`;
 };
 
-/** Who has signed up, how much they use it, and what it costs. Only the people named as admins on the server can load it. */
+/** Who has signed up, how much they use it, and what it costs. Served by the admin service, to people whose roles allow it. */
 export function Admin({ onBack }: { onBack: () => void }) {
   const overview = useAdmin();
   return (
@@ -56,7 +56,7 @@ function Overview({ data }: { data: AdminOverview }) {
           </table>
         </div>
         <p className="kv">
-          Music is counted at {money(data.music_price_usd)} per track made{data.provider ? ` (${data.provider})` : ""}; tracks that failed are not counted.
+          Music is counted at {money(data.music_price_usd)} per track made; tracks that failed are not counted.
           {all.check_ins > 0 && all.inference_usd === 0 ? " Inference shows $0 because the server has no token prices set (INFERENCE_PRICE_IN and INFERENCE_PRICE_OUT)." : ""}
         </p>
       </div>
@@ -100,20 +100,51 @@ function Overview({ data }: { data: AdminOverview }) {
         <p className="kv">Days are in UTC. Days with no activity are left out.</p>
       </div>
 
-      <div className="card">
-        <h3>People</h3>
-        <div className="scroll wide tall">
-          <table>
-            <thead><tr><th>Account</th><th>Joined</th><th>Last seen</th><th>Plan</th><th className="n">Sessions</th><th className="n">Listened</th><th className="n">Check-ins</th><th className="n">Tracks made</th><th className="n">Plays</th><th className="n">Cost</th></tr></thead>
-            <tbody>
-              {data.people.map((p) => (
-                <tr key={p.id}><td>{p.email || <span className="muted">no address</span>}</td><td>{day(p.joined)}</td><td>{ago(p.last_seen)}</td><td>{p.plan || "–"}</td>
-                  <td className="n">{p.sets}</td><td className="n">{hours(p.hours)}</td><td className="n">{p.check_ins}</td><td className="n">{p.generated}</td><td className="n">{p.plays}</td><td className="n">{money(p.cost_usd)}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <People data={data} />
     </>
+  );
+}
+
+const ROLES = ["admin", "analyst"];
+
+/** A row per account. Someone allowed to manage roles can give and take them here; nobody can take their own. */
+function People({ data }: { data: AdminOverview }) {
+  const setRole = useSetRole();
+  return (
+    <div className="card">
+      <h3>People</h3>
+      <div className="scroll wide tall">
+        <table>
+          <thead><tr><th>Account</th><th>Access</th><th>Joined</th><th>Last seen</th><th>Plan</th><th className="n">Sessions</th><th className="n">Listened</th><th className="n">Check-ins</th><th className="n">Tracks made</th><th className="n">Plays</th><th className="n">Cost</th></tr></thead>
+          <tbody>
+            {data.people.map((p) => (
+              <tr key={p.id}>
+                <td>{p.email || <span className="muted">no address</span>}{p.id === data.you && <span className="muted"> (you)</span>}</td>
+                <td>
+                  {data.can_manage_roles ? (
+                    <span className="roles">
+                      {ROLES.map((role) => {
+                        const held = p.roles.includes(role);
+                        return (
+                          <button key={role} className="small chip" aria-pressed={held} disabled={setRole.isPending || (held && p.id === data.you)}
+                            title={held && p.id === data.you ? "You cannot take a role away from yourself" : held ? `Take ${role} away` : `Make ${role}`}
+                            onClick={() => setRole.mutate({ userId: p.id, role, held: !held })}>{role}</button>
+                        );
+                      })}
+                    </span>
+                  ) : p.roles.join(", ") || "–"}
+                </td>
+                <td>{day(p.joined)}</td><td>{ago(p.last_seen)}</td><td>{p.plan || "–"}</td>
+                <td className="n">{p.sets}</td><td className="n">{hours(p.hours)}</td><td className="n">{p.check_ins}</td><td className="n">{p.generated}</td><td className="n">{p.plays}</td><td className="n">{money(p.cost_usd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {setRole.error && <p className="error" role="alert">{setRole.error.message}</p>}
+      <p className="kv">{data.can_manage_roles
+        ? "Admin: sees this page and decides who else may. Analyst: sees this page only. A lit role is one the person holds; click to change it."
+        : "Your role lets you see this page. Only an admin can change who has access."}</p>
+    </div>
   );
 }

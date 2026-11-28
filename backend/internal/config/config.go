@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,9 +43,8 @@ type Config struct {
 	GenerateLimit     int    // most tracks one set may have generated
 	TrackSeconds      int    // how long a generated track is asked to be
 	GeminiAPIKey      string
-	Workers           int      // tracks this server makes at once; 0 leaves that work to other servers
-	MusicPrice        float64  // dollars a generated track costs; only used to report cost
-	AdminEmails       []string // the people who may open the admin dashboard, by the address they sign in with
+	Workers           int     // tracks this server makes at once; 0 leaves that work to other servers
+	MusicPrice        float64 // dollars a generated track costs; only used to report cost
 
 	StripeSecretKey     string // all three Stripe values together turn billing on
 	StripeWebhookSecret string
@@ -98,7 +96,14 @@ func loadDotEnv() {
 	}
 }
 
-func Load() (Config, error) {
+// Load reads the settings for the listener-facing API.
+func Load() (Config, error) { return load(true) }
+
+// LoadService reads the settings for a program that shares the database but signs nobody in, such
+// as the admin service: it needs the database and the encryption key, not Google.
+func LoadService() (Config, error) { return load(false) }
+
+func load(signsIn bool) (Config, error) {
 	loadDotEnv()
 	port := env("PORT", "8770")
 	c := Config{
@@ -136,18 +141,13 @@ func Load() (Config, error) {
 	if raw := os.Getenv("MUSIC_PRICE_USD"); raw != "" {
 		c.MusicPrice = envFloat("MUSIC_PRICE_USD")
 	}
-	for _, email := range strings.Split(os.Getenv("ADMIN_EMAILS"), ",") {
-		if email = strings.ToLower(strings.TrimSpace(email)); email != "" {
-			c.AdminEmails = append(c.AdminEmails, email)
-		}
-	}
 	c.TracksDir = env("TRACKS_DIR", filepath.Join(c.DataDir, "tracks"))
 	google := c.GoogleClientID != "" && c.GoogleClientSecret != ""
 	c.DevLogin = !google
 	if raw := os.Getenv("DEV_LOGIN"); raw != "" {
 		c.DevLogin = raw == "1" || raw == "true"
 	}
-	if !google && !c.DevLogin {
+	if signsIn && !google && !c.DevLogin {
 		return c, errors.New("no way to sign in: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or DEV_LOGIN=1")
 	}
 
@@ -157,7 +157,7 @@ func Load() (Config, error) {
 		switch {
 		case c.DatabaseURL == "":
 			return c, errors.New("production needs DATABASE_URL")
-		case !google || c.DevLogin:
+		case signsIn && (!google || c.DevLogin):
 			return c, errors.New("production needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and DEV_LOGIN off")
 		case !strings.HasPrefix(c.PublicURL, "https://"):
 			return c, errors.New("production needs PUBLIC_URL set to the site's https address")
@@ -200,10 +200,4 @@ func dataKey(c Config) ([]byte, error) {
 		return nil, err
 	}
 	return key, os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"), 0o600)
-}
-
-// Admin says whether an email address belongs to someone who may open the admin dashboard.
-func (c Config) Admin(email string) bool {
-	email = strings.ToLower(strings.TrimSpace(email))
-	return email != "" && slices.Contains(c.AdminEmails, email)
 }

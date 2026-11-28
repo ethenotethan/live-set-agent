@@ -5,6 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://live-set-agent.fly.dev/api/:path*" },
+    { "source": "/admin-api/:path*", "destination": "https://live-set-agent-admin.fly.dev/admin-api/:path*" },
     { "source": "/((?!assets/|mediapipe/).*)", "destination": "/index.html" }
   ]
 }

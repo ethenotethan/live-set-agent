@@ -1,37 +1,99 @@
-package api
+// Package admin is the admin service: who has signed up, how much they use the product, what it
+// costs to run, and who may see all that.
+//
+// It is a separate program from the listener-facing API (cmd/admin), with its own address. It shares
+// the database and the sign-in session, so an admin signs in once, in the app. Three things keep it
+// in its place:
+//
+//   - Every request needs a permission, looked up in the roles the signed-in user holds (package
+//     access). Someone without it is told there is nothing here.
+//   - Its queries run as the database role app_admin, which may read across accounts and change who
+//     holds which role, and nothing else.
+//   - It reads counts, times and costs. It never opens what a camera saw, a goal, a story or a lyric.
+//     The one personal detail it shows is each account's email address.
+package admin
 
 import (
-	"context"
+	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ethenotethan/live-set-agent/backend/internal/access"
 	"github.com/ethenotethan/live-set-agent/backend/internal/auth"
+	"github.com/ethenotethan/live-set-agent/backend/internal/config"
+	"github.com/ethenotethan/live-set-agent/backend/internal/db"
+	"github.com/ethenotethan/live-set-agent/backend/internal/secret"
 )
 
-// The admin dashboard: who has signed up, how much they use the service, and what it costs to run.
-//
-// It reads across every account, so it works as the table owner, outside row-level security. Two
-// things keep that safe. Only the people named in ADMIN_EMAILS get an answer; everyone else is told
-// the page does not exist. And it reads counts, times and costs only: it never opens what a camera
-// saw, a goal, a story or a lyric. The one personal detail it shows is each account's email address.
+type Service struct {
+	Cfg  config.Config
+	DB   *db.DB
+	Box  *secret.Box
+	Auth *auth.Auth // reads the same session cookie the app sets
+}
 
-// isAdmin says whether the signed-in user is one of the people named in ADMIN_EMAILS. The address
-// compared is the one Google verified at sign-in.
-func (s *Server) isAdmin(ctx context.Context, userID string) bool {
-	if s.Cfg.DevLogin && !s.Cfg.Production {
-		return true // a server on someone's own machine, with no sign-in: the one person using it runs it
-	}
-	if len(s.Cfg.AdminEmails) == 0 {
-		return false
-	}
-	var sealed []byte
-	if err := s.DB.Pool.QueryRow(ctx, `select email_enc from users where id = $1::uuid`, userID).Scan(&sealed); err != nil {
-		return false
-	}
-	email, err := s.Box.OpenString("users.email", sealed)
-	return err == nil && s.Cfg.Admin(email)
+// Handler serves everything under /admin-api/.
+func (s *Service) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin-api/health", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.DB.Pool.Ping(r.Context()); err != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "The database is not answering."})
+			return
+		}
+		reply(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.Handle("GET /admin-api/overview", s.needs(access.ReadOverview, s.overview))
+	mux.Handle("GET /admin-api/roles", s.needs(access.ManageRoles, s.roles))
+	mux.Handle("PUT /admin-api/users/{id}/roles/{role}", s.needs(access.ManageRoles, s.grant))
+	mux.Handle("DELETE /admin-api/users/{id}/roles/{role}", s.needs(access.ManageRoles, s.revoke))
+	return s.sameOrigin(mux)
+}
+
+// needs lets a request through only when it carries a live session and the signed-in user holds the
+// permission. Anyone else gets "not found", not "forbidden": they are not told there is anything here.
+func (s *Service) needs(permission string, next http.HandlerFunc) http.Handler {
+	return s.Auth.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowed, err := access.Can(r.Context(), s.DB.Pool, auth.UserID(r.Context()), permission)
+		if err != nil {
+			broken(w, r, err)
+			return
+		}
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}))
+}
+
+// sameOrigin refuses requests that change something unless they come from the app's own page.
+func (s *Service) sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		local := !s.Cfg.Production && (strings.HasPrefix(origin, "http://127.0.0.1:") || strings.HasPrefix(origin, "http://localhost:"))
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && origin != s.Cfg.PublicURL && !local {
+			reply(w, http.StatusForbidden, map[string]string{"error": "That request came from another site."})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}
+
+func broken(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+	reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong on the server."})
 }
 
 // spans is each set with how long it really ran. A set someone walked away from is never marked
@@ -72,6 +134,7 @@ type adminUser struct {
 	Joined    time.Time `json:"joined"`
 	LastSeen  time.Time `json:"last_seen"`
 	Plan      string    `json:"plan"`
+	Roles     []string  `json:"roles"`
 	Sets      int       `json:"sets"`
 	Hours     float64   `json:"hours"`
 	CheckIns  int       `json:"check_ins"`
@@ -80,23 +143,14 @@ type adminUser struct {
 	Cost      float64   `json:"cost_usd"`
 }
 
-func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
+func (s *Service) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.isAdmin(ctx, auth.UserID(ctx)) {
-		http.NotFound(w, r) // not "forbidden": someone who is not an admin is not told there is anything here
-		return
-	}
 	price := s.Cfg.MusicPrice
-	out := map[string]any{"music_price_usd": price, "provider": "", "engine": "", "generate_limit": s.Cfg.GenerateLimit, "reflect_limit": s.Cfg.ReflectLimit}
-	if s.Provider != nil {
-		out["provider"] = s.Provider.Name()
-	}
-	if s.Engine != nil {
-		out["engine"] = s.Engine.Name()
-	}
+	manages, _ := access.Can(ctx, s.DB.Pool, auth.UserID(ctx), access.ManageRoles)
+	out := map[string]any{"music_price_usd": price, "generate_limit": s.Cfg.GenerateLimit, "reflect_limit": s.Cfg.ReflectLimit,
+		"can_manage_roles": manages, "you": auth.UserID(ctx)}
 
-	// One read-only transaction, so every number on the page is from the same moment.
-	err := pgx.BeginTxFunc(ctx, s.DB.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.DB.AsAdmin(ctx, true, func(tx pgx.Tx) error {
 		var users, new7, active1, active7, active30, subscribed, sets, live, tracks, generated, uploads, private, plays int
 		var seconds float64
 		if err := tx.QueryRow(ctx, `with `+spans+` select
@@ -171,7 +225,8 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 				(select count(*) from reflections r where r.user_id = u.id),
 				(select coalesce(sum(cost_usd), 0)::float8 from reflections r where r.user_id = u.id),
 				(select count(*) from tracks t where t.created_by = u.id and t.source <> 'upload'),
-				(select count(*) from plays p where p.user_id = u.id)
+				(select count(*) from plays p where p.user_id = u.id),
+				(select coalesce(array_agg(ur.role order by ur.role), '{}') from user_roles ur where ur.user_id = u.id)
 			from users u order by u.last_seen_at desc limit 500`)
 		if err != nil {
 			return err
@@ -180,7 +235,7 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 			var user adminUser
 			var sealed []byte
 			var inference float64
-			err := row.Scan(&user.ID, &sealed, &user.Joined, &user.LastSeen, &user.Plan, &user.Sets, &user.Hours, &user.CheckIns, &inference, &user.Generated, &user.Plays)
+			err := row.Scan(&user.ID, &sealed, &user.Joined, &user.LastSeen, &user.Plan, &user.Sets, &user.Hours, &user.CheckIns, &inference, &user.Generated, &user.Plays, &user.Roles)
 			user.Email, _ = s.Box.OpenString("users.email", sealed)
 			user.Cost = inference + float64(user.Generated)*price
 			return user, err
@@ -216,4 +271,87 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// roles lists the roles there are and what each allows.
+func (s *Service) roles(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	type role struct {
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Permissions []string `json:"permissions"`
+		Holders     int      `json:"holders"`
+	}
+	var list []role
+	err := s.DB.AsAdmin(ctx, true, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `select r.name, r.description,
+				(select coalesce(array_agg(rp.permission order by rp.permission), '{}') from role_permissions rp where rp.role = r.name),
+				(select count(*) from user_roles ur where ur.role = r.name)
+			from roles r order by r.name`)
+		if err != nil {
+			return err
+		}
+		list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (role, error) {
+			var one role
+			err := row.Scan(&one.Name, &one.Description, &one.Permissions, &one.Holders)
+			return one, err
+		})
+		return err
+	})
+	if err != nil {
+		broken(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"roles": list})
+}
+
+func (s *Service) grant(w http.ResponseWriter, r *http.Request) {
+	ctx, userID, role := r.Context(), r.PathValue("id"), r.PathValue("role")
+	err := s.DB.AsAdmin(ctx, false, func(tx pgx.Tx) error {
+		var known bool
+		if err := tx.QueryRow(ctx, `select exists (select from users where id::text = $1)`, userID).Scan(&known); err != nil {
+			return err
+		}
+		if !known {
+			return pgx.ErrNoRows
+		}
+		return access.Grant(ctx, tx, userID, role, auth.UserID(ctx))
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		reply(w, http.StatusNotFound, map[string]string{"error": "There is no such account."})
+	case errors.Is(err, access.ErrNoSuchRole):
+		reply(w, http.StatusNotFound, map[string]string{"error": "There is no such role."})
+	case err != nil:
+		broken(w, r, err)
+	default:
+		log.Printf("role %q granted to %s by %s", role, userID, auth.UserID(ctx))
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
+	ctx, userID, role := r.Context(), r.PathValue("id"), r.PathValue("role")
+	if userID == auth.UserID(ctx) {
+		// Nobody removes their own access by accident and locks the dashboard for everyone.
+		reply(w, http.StatusConflict, map[string]string{"error": "You cannot take a role away from yourself. Ask another admin, or use the command line."})
+		return
+	}
+	held := false
+	err := s.DB.AsAdmin(ctx, false, func(tx pgx.Tx) error {
+		var err error
+		held, err = access.Revoke(ctx, tx, userID, role)
+		return err
+	})
+	switch {
+	case err != nil && strings.Contains(err.Error(), "invalid input syntax for type uuid"):
+		reply(w, http.StatusNotFound, map[string]string{"error": "There is no such account."})
+	case err != nil:
+		broken(w, r, err)
+	default:
+		if held {
+			log.Printf("role %q taken from %s by %s", role, userID, auth.UserID(ctx))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
