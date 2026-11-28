@@ -28,12 +28,11 @@ type set struct {
 	StartedAt time.Time `json:"started_at"`
 }
 
-// job is a track being generated for a set. Generation takes minutes, so the client asks again.
-type job struct {
-	Title   string
-	Started time.Time
-	Track   *library.Track
-	Err     string
+// generation is what a server needs in order to make a track: what to ask the provider for, and how
+// to file the result. It is stored, encrypted, with the work, so any server can pick the work up.
+type generation struct {
+	Request music.Request
+	Draft   library.Draft
 }
 
 func (s *Server) loadSet(ctx context.Context, tx pgx.Tx, where string, args ...any) (set, error) {
@@ -248,16 +247,6 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	busy := s.reflecting[setID]
-	s.reflecting[setID] = true
-	s.mu.Unlock()
-	if busy {
-		fail(w, http.StatusConflict, "A reflection is already running for this set.")
-		return
-	}
-	defer func() { s.mu.Lock(); delete(s.reflecting, setID); s.mu.Unlock() }()
-
 	snapshot := reflect.Snapshot{Frame: frame, Digest: clip(body.Digest, 6000), People: clip(body.People, 2000),
 		Window: body.Window, Instrumental: body.Instrumental, Nudge: clamp(body.Nudge, -2, 2),
 		Genre: clip(body.Genre, 80), Personal: body.Personal}
@@ -277,10 +266,22 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 			return errLimit
 		}
 		snapshot.Goal, snapshot.Story = current.Goal, current.Story
-		snapshot.Recent, err = s.recentlyHeard(ctx, tx, setID)
+		if snapshot.Recent, err = s.recentlyHeard(ctx, tx, setID); err != nil {
+			return err
+		}
+		// Mark the set as having a check-in under way. The mark is in the database, so it holds
+		// across servers, and it expires, so a server that dies mid-check-in does not hold it for good.
+		taken, err := tx.Exec(ctx, `update sets set reflecting_until = now() + interval '3 minutes'
+			where id = $1::uuid and (reflecting_until is null or reflecting_until < now())`, setID)
+		if err == nil && taken.RowsAffected() == 0 {
+			return errBusy
+		}
 		return err
 	})
 	switch {
+	case errors.Is(err, errBusy):
+		fail(w, http.StatusConflict, "A reflection is already running for this set.")
+		return
 	case errors.Is(err, errNotSubscribed):
 		needsSubscription(w)
 		return
@@ -295,6 +296,14 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defer func() { // whatever happens next, let the next check-in start; the request may already be cancelled
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		s.DB.WithUser(release, userID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(release, `update sets set reflecting_until = null where id = $1::uuid`, setID)
+			return err
+		})
+	}()
 	summary, err := s.Engine.Reflect(ctx, snapshot) // the slow part; no transaction is held open across it
 	if err != nil {
 		log.Printf("reflection for set %s: %v", setID, err)
@@ -341,6 +350,7 @@ func (s *Server) reflect(w http.ResponseWriter, r *http.Request) {
 }
 
 var errLimit = errors.New("limit reached")
+var errBusy = errors.New("already running")
 
 // recentlyHeard lists the last tracks this set played, oldest first, so the next one can differ.
 func (s *Server) recentlyHeard(ctx context.Context, tx pgx.Tx, setID string) ([]reflect.Heard, error) {
@@ -362,8 +372,9 @@ func (s *Server) recentlyHeard(ctx context.Context, tx pgx.Tx, setID string) ([]
 
 // next answers "what should play after this?". It looks in the library first, because that costs
 // nothing; only when nothing there fits does it ask the music provider to make the track the latest
-// reflection asked for. Making one takes minutes, so the answer is then "generating" and the client
-// asks again.
+// check-in asked for. Making one takes minutes, so the answer is then "generating" and the client
+// asks again. The work is recorded in the database, so whichever server gets the next request can
+// answer it, and whichever server is free can do it.
 func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	ctx, userID, setID := r.Context(), auth.UserID(r.Context()), r.PathValue("id")
 	var body struct {
@@ -378,35 +389,47 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	pending := s.jobs[setID]
-	if pending != nil && (pending.Track != nil || pending.Err != "") {
-		delete(s.jobs, setID)
+	var picked, made *library.Track
+	var making *struct {
+		title   string
+		started time.Time
 	}
-	s.mu.Unlock()
-	if pending != nil {
-		switch {
-		case pending.Track != nil:
-			reply(w, http.StatusOK, map[string]any{"track": pending.Track, "from": "generated"})
-		case pending.Err != "":
-			fail(w, http.StatusBadGateway, pending.Err)
-		default:
-			reply(w, http.StatusAccepted, map[string]any{"status": "generating", "title": pending.Title,
-				"for_s": int(time.Since(pending.Started).Seconds())})
-		}
-		return
-	}
-
-	var picked *library.Track
-	var request map[string]any
-	var goal string
-	need := ""
+	need, failed := "", ""
 	err := s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		current, err := s.loadSet(ctx, tx, `id = $1::uuid and status = 'running'`, setID)
 		if err != nil {
 			return err
 		}
-		goal = current.Goal
+		goal := current.Goal
+
+		// Is a track already being made for this set, or made and not yet handed over?
+		var id, status, title, problem string
+		var trackID *string
+		var started time.Time
+		err = tx.QueryRow(ctx, `select id::text, status, title, error, track_id::text, created_at from generations
+			where set_id = $1::uuid and delivered_at is null order by created_at desc limit 1`, setID).Scan(&id, &status, &title, &problem, &trackID, &started)
+		switch {
+		case err == nil && (status == "queued" || status == "running"):
+			making = &struct {
+				title   string
+				started time.Time
+			}{title, started}
+			return nil
+		case err == nil:
+			if _, err := tx.Exec(ctx, `update generations set delivered_at = now() where id = $1::uuid`, id); err != nil {
+				return err
+			}
+			if status == "failed" || trackID == nil {
+				failed = orText(problem, "The music provider could not make the track.")
+				return nil
+			}
+			track, err := library.Get(ctx, tx, *trackID)
+			made = &track
+			return err
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+
 		// The last check-in says what the next track should be like, whether or not it gets generated.
 		want := library.Want{Goal: goal, Playing: body.PlayingBPM, Nudge: clamp(body.Nudge, -2, 2), Instrumental: body.Instrumental,
 			Genre: clip(body.Genre, 80), Camelot: clip(body.Camelot, 3)}
@@ -443,9 +466,10 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			need = "reflection"
 			return nil
 		}
-		request, _ = reflection["track"].(map[string]any)
+		request, _ := reflection["track"].(map[string]any)
 		// A personal song needs a check-in that was itself asked to write one; an ordinary one will not do.
-		if about, _ := reflection["personal"].(bool); request == nil || (body.Personal && !about) {
+		personal, _ := reflection["personal"].(bool)
+		if request == nil || (body.Personal && !personal) {
 			need = "reflection"
 			return nil
 		}
@@ -457,94 +481,66 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 			need = "reflection"
 			return nil
 		}
-		request["personal"] = reflection["personal"]
-		request["id"] = reflection["id"]
-		request["energy"], request["mood"] = character(reflection)
-		// Marked as used before the call, so a failure cannot turn into a loop that keeps paying.
-		_, err = tx.Exec(ctx, `update reflections set used_at = now() where id = $1::uuid`, reflection["id"])
-		return err
+
+		text := func(key string) string { value, _ := request[key].(string); return value }
+		bpm, _ := request["bpm"].(float64)
+		instrumental, _ := request["instrumental"].(bool)
+		instrumental = (instrumental || body.Instrumental) && !personal // the listener's choice wins, but a personal song has words
+		style := text("style")
+		if want.Genre != "" && library.OfKind(want.Genre, text("genre")+" "+style) == 0 {
+			style = want.Genre + ", " + style // the check-in strayed from the kind of music asked for: put it first for the generator
+		}
+		reflectionID, _ := reflection["id"].(string)
+		energy, mood := character(reflection)
+		if _, preset := reflect.Goals[goal]; !preset {
+			goal = "" // a sentence someone typed is theirs; it does not become a tag on a shared track
+		}
+		order := generation{
+			Request: music.Request{Title: orText(text("title"), "Untitled"), Style: style, Description: text("description"),
+				Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, Seconds: s.Cfg.TrackSeconds, ID: reflectionID},
+			Draft: library.Draft{Energy: energy, Mood: mood, Genre: clip(text("genre"), 60), Private: personal, Goal: goal},
+		}
+		plain, _ := json.Marshal(order)
+		sealed, err := s.Box.Seal("generations.request", plain)
+		if err != nil {
+			return err
+		}
+		// Marked as used and queued in one step, so a failure cannot turn into a loop that keeps paying.
+		if _, err := tx.Exec(ctx, `update reflections set used_at = now() where id = $1::uuid`, reflectionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `insert into generations (set_id, user_id, reflection_id, title, request_enc)
+			values ($1::uuid, app_user_id(), $2::uuid, $3, $4) on conflict (reflection_id) do nothing`, setID, reflectionID, order.Request.Title, sealed); err != nil {
+			return err
+		}
+		making = &struct {
+			title   string
+			started time.Time
+		}{order.Request.Title, time.Now()}
+		return nil
 	})
 	switch {
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "That set is not running.")
-		return
 	case err != nil:
 		broken(w, r, err)
-		return
+	case made != nil:
+		reply(w, http.StatusOK, map[string]any{"track": made, "from": "generated"})
+	case failed != "":
+		fail(w, http.StatusBadGateway, failed)
+	case making != nil:
+		s.wake()
+		reply(w, http.StatusAccepted, map[string]any{"status": "generating", "title": making.title, "for_s": int(time.Since(making.started).Seconds())})
 	case picked != nil:
 		reply(w, http.StatusOK, map[string]any{"track": picked, "from": "library"})
-		return
-	case need != "":
+	default:
 		messages := map[string]string{
 			"tracks":     "Nothing in the library fits, and no music provider is connected to make a new track.",
 			"limit":      fmt.Sprintf("This set has generated its %d tracks. It keeps playing what the library holds.", s.Cfg.GenerateLimit),
 			"reflection": "Waiting for a fresh look at the room before making the next track.",
 		}
 		reply(w, http.StatusConflict, map[string]string{"need": need, "error": messages[need]})
-		return
 	}
-
-	text := func(key string) string { value, _ := request[key].(string); return value }
-	bpm, _ := request["bpm"].(float64)
-	instrumental, _ := request["instrumental"].(bool)
-	personal, _ := request["personal"].(bool)
-	instrumental = (instrumental || body.Instrumental) && !personal // the listener's choice wins, but a personal song has words
-	style := text("style")
-	if kind := clip(body.Genre, 80); kind != "" && library.OfKind(kind, text("genre")+" "+style) == 0 {
-		style = kind + ", " + style // the check-in strayed from the kind of music asked for: put it first for the generator
-	}
-	order := music.Request{Title: orText(text("title"), "Untitled"), Style: style, Description: text("description"),
-		Lyrics: text("lyrics"), BPM: bpm, Key: text("key"), Instrumental: instrumental, Seconds: s.Cfg.TrackSeconds, ID: text("id")}
-	working := &job{Title: order.Title, Started: time.Now()}
-	s.mu.Lock()
-	s.jobs[setID] = working
-	s.mu.Unlock()
-	go s.generate(userID, setID, goal, library.Draft{Energy: text("energy"), Mood: text("mood"), Genre: clip(text("genre"), 60), Private: personal}, order, working)
-	reply(w, http.StatusAccepted, map[string]any{"status": "generating", "title": order.Title, "for_s": 0})
-}
-
-// generate has the provider make a track, adds it to the library, and records the outcome on the job.
-func (s *Server) generate(userID, setID, goal string, draft library.Draft, order music.Request, working *job) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
-	defer cancel()
-	finish := func(track *library.Track, err error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if err != nil {
-			log.Printf("generate for set %s with %s: %v", setID, s.Provider.Name(), err)
-			working.Err = "The music provider could not make the track."
-			return
-		}
-		working.Track = track
-	}
-	made, err := s.Provider.Generate(ctx, order)
-	if err != nil {
-		finish(nil, err)
-		return
-	}
-	file, measured, err := s.Library.Store(ctx, made.Audio, made.Extension, order.BPM)
-	if err != nil {
-		finish(nil, err)
-		return
-	}
-	if _, preset := reflect.Goals[goal]; !preset {
-		goal = "" // a sentence someone typed is theirs; it does not become a tag on a shared track
-	}
-	noVocals := order.Instrumental || order.Lyrics == "" // the track was asked for without singing
-	draft.Title, draft.Style, draft.Goal, draft.Key = order.Title, order.Style, goal, order.Key
-	draft.Source, draft.AskedBPM, draft.Instrumental = s.Provider.Name(), order.BPM, &noVocals
-	draft.Lyrics = orText(made.Lyrics, order.Lyrics)
-	if draft.Private {
-		// The words of a personal song describe a person. They stay in the check-in, which is
-		// encrypted, and are not copied into the tracks table, which is not.
-		draft.Lyrics = ""
-	}
-	var track library.Track
-	err = s.DB.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		track, err = library.Insert(ctx, tx, draft, file, measured)
-		return err
-	})
-	finish(&track, err)
 }
 
 // played records that the mixer brought a track in.

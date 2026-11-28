@@ -8,6 +8,11 @@ primary_region = "sjc"
 [build]
   dockerfile = "Dockerfile"
 
+# How long a machine gets to finish after it is told to stop. A track that is part-made is finished
+# in that time; one that is not goes back in the queue and another machine makes it.
+kill_signal = "SIGTERM"
+kill_timeout = 300
+
 [deploy]
   # Runs once per release, before the new version takes traffic. If it fails, the release stops
   # and the old version keeps serving.

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,12 +69,51 @@ func (f *fakeEngine) Reflect(_ context.Context, s reflect.Snapshot) (reflect.Sum
 	}}, nil
 }
 
-type fakeProvider struct{ asked []music.Request }
+type fakeProvider struct {
+	mu    sync.Mutex
+	asked []music.Request
+	hold  chan struct{} // when set, the first request waits here, like a server that has stalled
+}
 
 func (f *fakeProvider) Name() string { return "fake" }
-func (f *fakeProvider) Generate(_ context.Context, r music.Request) (music.Track, error) {
+func (f *fakeProvider) Generate(ctx context.Context, r music.Request) (music.Track, error) {
+	f.mu.Lock()
 	f.asked = append(f.asked, r)
+	first := len(f.asked) == 1
+	f.mu.Unlock()
+	if f.hold != nil && first {
+		<-f.hold
+	}
 	return music.Track{Audio: wav(120, 20), Extension: "wav", SourceID: "x"}, nil
+}
+
+func (f *fakeProvider) requests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
+// work runs a server's generation workers for the length of the test.
+func (h *harness) work(server *Server) {
+	working, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); server.Work(working, 1, 20*time.Millisecond, time.Second) }()
+	h.t.Cleanup(func() { stop(); <-done })
+}
+
+// another starts a second server on the same database, storage and providers, as a second machine
+// would be, and returns a harness whose calls go to it.
+func (h *harness) another(workers bool) *harness {
+	first := h.api
+	second := &Server{Cfg: first.Cfg, DB: first.DB, Box: first.Box, Auth: first.Auth, Engine: first.Engine,
+		Provider: first.Provider, Library: first.Library, Billing: first.Billing}
+	other := &harness{t: h.t, api: second, db: h.db, engine: h.engine, music: h.music}
+	other.server = httptest.NewServer(second.Handler())
+	h.t.Cleanup(other.server.Close)
+	if workers {
+		h.work(second)
+	}
+	return other
 }
 
 type harness struct {
@@ -109,6 +149,7 @@ func start(t *testing.T, payments *billing.Client) *harness {
 		Engine: h.engine, Provider: h.music, Library: tracks, Billing: payments}
 	h.server = httptest.NewServer(h.api.Handler())
 	t.Cleanup(h.server.Close)
+	h.work(h.api)
 	return h
 }
 
@@ -605,7 +646,7 @@ func TestAChangeOfGenreIsNotAnsweredWithAnOldRequest(t *testing.T) {
 	if status, _ := h.call(cookie, "POST", "/api/sets/"+id+"/next", map[string]any{"genre": "hip hop"}); status != 202 {
 		t.Fatalf("next with a matching check-in: %d", status)
 	}
-	for i := 0; i < 50 && len(h.music.asked) == 0; i++ {
+	for i := 0; i < 50 && h.music.requests() == 0; i++ {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if len(h.music.asked) != 1 || !strings.HasPrefix(h.music.asked[0].Style, "hip hop, ") {

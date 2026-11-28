@@ -43,6 +43,7 @@ type Config struct {
 	GenerateLimit     int    // most tracks one set may have generated
 	TrackSeconds      int    // how long a generated track is asked to be
 	GeminiAPIKey      string
+	Workers           int // tracks this server makes at once; 0 leaves that work to other servers
 
 	StripeSecretKey     string // all three Stripe values together turn billing on
 	StripeWebhookSecret string
@@ -116,6 +117,7 @@ func Load() (Config, error) {
 		MusicProvider:       env("MUSIC_PROVIDER", "auto"),
 		GenerateLimit:       envInt("GENERATE_LIMIT", 15),
 		TrackSeconds:        envInt("TRACK_SECONDS", 240),
+		Workers:             envInt("WORKERS", 2),
 		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
 		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
 		S3Bucket:            os.Getenv("S3_BUCKET"),
