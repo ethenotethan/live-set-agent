@@ -180,10 +180,19 @@ func run() error {
 
 	go server.Backfill(ctx)
 
+	// Tracks being made here when the server is told to stop get time to finish; what does not
+	// finish goes back in the queue for another server.
+	worked := make(chan struct{})
+	go func() {
+		defer close(worked)
+		server.Work(ctx, cfg.Workers, 2*time.Second, 4*time.Minute)
+	}()
+	log.Printf("generation workers: %d", cfg.Workers)
+
 	httpServer := &http.Server{Addr: cfg.Addr, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		httpServer.Shutdown(shutdown)
 	}()
@@ -191,5 +200,6 @@ func run() error {
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-worked
 	return nil
 }

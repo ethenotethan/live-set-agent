@@ -234,6 +234,27 @@ talk to one address and cookies work without cross-site settings.
 4. **Deploys on merge.** Add `FLY_API_TOKEN` to this repository's secrets. A merge to `main` then runs
    the tests and deploys the API (`.github/workflows/deploy.yml`); Vercel deploys the frontend itself.
 
+## Running more than one server
+
+The API keeps nothing in memory that a request depends on, so it can run on any number of machines
+behind the load balancer: `fly scale count 3`.
+
+| What | Where it lives |
+| --- | --- |
+| Sign-in sessions, sets, check-ins, plays | Postgres |
+| Tracks being generated | the `generations` table in Postgres |
+| "A check-in is running for this set" | `sets.reflecting_until` in Postgres |
+| Audio | the bucket |
+
+Making a track takes minutes, so it is a row in `generations`, not a goroutine tied to one request.
+Each server runs `WORKERS` workers (default 2) that claim rows with `for update skip locked` and a
+90-second lease they renew while they work. If a server dies, its lease runs out and another server
+makes the track; a row is tried twice at most, so a fault cannot keep paying a provider. A server told
+to stop gets five minutes (`kill_timeout`) to finish what it is making, and puts back what it cannot.
+
+To keep generation off the machines that answer requests, run a second Fly process group from the
+same image with `WORKERS=0` on the web group; nothing else changes, because the table is the queue.
+
 ## Tests
 
 ```bash

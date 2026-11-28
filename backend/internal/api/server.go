@@ -33,13 +33,13 @@ type Server struct {
 	Library  *library.Library
 	Billing  *billing.Client // nil when Stripe is not configured: everything is then free
 
-	mu         sync.Mutex
-	jobs       map[string]*job // set id -> the track being generated for it
-	reflecting map[string]bool // set id -> a reflection is running
+	// Nothing a request depends on is kept here: sets, check-ins and the tracks being made are all in
+	// the database, so any number of servers can run side by side. This only wakes this server's own workers.
+	once  sync.Once
+	nudge chan struct{}
 }
 
 func (s *Server) Handler() http.Handler {
-	s.jobs, s.reflecting = map[string]*job{}, map[string]bool{}
 	mux := http.NewServeMux()
 	user := func(handler http.HandlerFunc) http.Handler { return s.Auth.Require(handler) }
 

@@ -18,9 +18,22 @@ import (
 )
 
 // Backfill measures the key, bars and phrases of tracks stored before those were measured, so the
-// mixer can treat old tracks like new ones. It runs once, in the background, when the server starts.
+// mixer can treat old tracks like new ones. It runs in the background when a server starts.
 // It works as the table owner: it is maintenance on the shared library, on nobody's behalf.
 func (s *Server) Backfill(ctx context.Context) {
+	// Every server runs this as it starts, and one is enough: whichever gets the lock does the work,
+	// and the rest leave it. The lock belongs to the connection, so it is let go if this server dies.
+	conn, err := s.DB.Pool.Acquire(ctx)
+	if err != nil {
+		log.Printf("backfill: %v", err)
+		return
+	}
+	defer conn.Release()
+	var mine bool
+	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock(hashtext('live-set-agent.backfill'))`).Scan(&mine); err != nil || !mine {
+		return
+	}
+	defer conn.Exec(context.WithoutCancel(ctx), `select pg_advisory_unlock(hashtext('live-set-agent.backfill'))`)
 	rows, err := s.DB.Pool.Query(ctx, `select id::text, file, coalesce(asked_bpm, 0) from tracks where downbeat is null order by created_at limit 500`)
 	if err != nil {
 		log.Printf("backfill: %v", err)
