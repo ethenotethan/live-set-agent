@@ -88,7 +88,7 @@ func (a *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	name, _ := a.box.OpenString("users.name", nameEnc)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"id": UserID(r.Context()), "email": email, "name": name,
-		"subscription_status": status, "subscription_period_end": periodEnd})
+		"subscription_status": status, "subscription_period_end": periodEnd, "admin": a.cfg.Admin(email) || (a.cfg.DevLogin && !a.cfg.Production)})
 }
 
 // DevLogin signs in as a local user without Google. It exists only when Google is not configured.

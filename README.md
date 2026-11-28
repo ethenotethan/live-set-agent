@@ -234,6 +234,21 @@ talk to one address and cookies work without cross-site settings.
 4. **Deploys on merge.** Add `FLY_API_TOKEN` to this repository's secrets. A merge to `main` then runs
    the tests and deploys the API (`.github/workflows/deploy.yml`); Vercel deploys the frontend itself.
 
+## Admin dashboard
+
+Account → **Admin dashboard** shows, across every account: users (total, new, active), listening
+time and sessions, cost by period and by day (check-ins plus generated tracks), the library and how
+much of what is played was reused, the generation queue, and a row per account.
+
+It answers only people who signed in with an address listed in `ADMIN_EMAILS` (comma-separated);
+anyone else gets "not found". On a hosted server set it with `fly secrets set ADMIN_EMAILS=you@example.com`.
+On your own machine with no Google sign-in, the one local user is the admin.
+
+It reports counts, times and costs. It never opens what a camera saw, a goal, a story or a lyric;
+the only personal detail on it is each account's email address. Cost is an estimate: check-ins use the
+token prices in `INFERENCE_PRICE_IN` and `INFERENCE_PRICE_OUT` (zero if those are not set), and each
+generated track is counted at `MUSIC_PRICE_USD` (default 0.08).
+
 ## Running more than one server
 
 The API keeps nothing in memory that a request depends on, so it can run on any number of machines

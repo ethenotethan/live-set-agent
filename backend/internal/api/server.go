@@ -73,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/account/export", user(s.export))
 	mux.Handle("DELETE /api/account", user(s.deleteAccount))
 
+	mux.Handle("GET /api/admin/overview", user(s.adminOverview))
+
 	mux.Handle("POST /api/billing/checkout", user(s.checkout))
 	mux.Handle("POST /api/billing/portal", user(s.portal))
 	mux.HandleFunc("POST /api/billing/webhook", s.webhook)

@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export interface Config { dev_login: boolean; google: boolean; engine: string; provider: string; uploads: boolean; billing: boolean; goals: string[] }
-export interface Me { id: string; email: string; name: string; subscription_status: string; subscription_period_end: string | null }
+export interface Me { id: string; email: string; name: string; subscription_status: string; subscription_period_end: string | null; admin?: boolean }
 
 /** Whether someone may start a set: always when the server does not charge, otherwise with a live subscription. */
 export const mayPlay = (config: Config, me: Me) => !config.billing || me.subscription_status === "active" || me.subscription_status === "trialing";
@@ -101,6 +101,19 @@ export function useBillingLink(kind: "checkout" | "portal") {
     onSuccess: ({ url }) => window.location.assign(url),
   });
 }
+/** What the admin dashboard shows: counts, times and costs across every account. */
+export interface AdminOverview {
+  music_price_usd: number; provider: string; engine: string; generate_limit: number; reflect_limit: number;
+  users: { total: number; new_7d: number; active_1d: number; active_7d: number; active_30d: number; subscribed: number };
+  usage: { sets: number; live_now: number; hours: number; plays: number };
+  library: { tracks: number; generated: number; uploads: number; personal: number };
+  cost: { label: string; inference_usd: number; music_usd: number; total_usd: number; check_ins: number; generated: number; hours: number }[];
+  days: { day: string; new_users: number; active_users: number; sets: number; hours: number; check_ins: number; generated: number; plays: number; cost_usd: number }[];
+  people: { id: string; email: string; joined: string; last_seen: string; plan: string; sets: number; hours: number; check_ins: number; generated: number; plays: number; cost_usd: number }[];
+  queue: { queued: number; running: number; ready: number; failed: number; failed_7d: number };
+}
+export const useAdmin = () => useQuery({ queryKey: ["admin"], queryFn: () => call<AdminOverview>("GET", "/api/admin/overview"), refetchInterval: 60_000 });
+
 export const useAccount = () => useQuery({ queryKey: ["account"], queryFn: () => call<AccountStats>("GET", "/api/account") });
 
 export function useDeleteAccount() {

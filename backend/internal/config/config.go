@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -43,7 +44,9 @@ type Config struct {
 	GenerateLimit     int    // most tracks one set may have generated
 	TrackSeconds      int    // how long a generated track is asked to be
 	GeminiAPIKey      string
-	Workers           int // tracks this server makes at once; 0 leaves that work to other servers
+	Workers           int      // tracks this server makes at once; 0 leaves that work to other servers
+	MusicPrice        float64  // dollars a generated track costs; only used to report cost
+	AdminEmails       []string // the people who may open the admin dashboard, by the address they sign in with
 
 	StripeSecretKey     string // all three Stripe values together turn billing on
 	StripeWebhookSecret string
@@ -118,6 +121,7 @@ func Load() (Config, error) {
 		GenerateLimit:       envInt("GENERATE_LIMIT", 15),
 		TrackSeconds:        envInt("TRACK_SECONDS", 240),
 		Workers:             envInt("WORKERS", 2),
+		MusicPrice:          0.08,
 		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
 		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
 		S3Bucket:            os.Getenv("S3_BUCKET"),
@@ -128,6 +132,14 @@ func Load() (Config, error) {
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripePriceID:       os.Getenv("STRIPE_PRICE_ID"),
 		StripeTrialDays:     envInt("STRIPE_TRIAL_DAYS", 0),
+	}
+	if raw := os.Getenv("MUSIC_PRICE_USD"); raw != "" {
+		c.MusicPrice = envFloat("MUSIC_PRICE_USD")
+	}
+	for _, email := range strings.Split(os.Getenv("ADMIN_EMAILS"), ",") {
+		if email = strings.ToLower(strings.TrimSpace(email)); email != "" {
+			c.AdminEmails = append(c.AdminEmails, email)
+		}
 	}
 	c.TracksDir = env("TRACKS_DIR", filepath.Join(c.DataDir, "tracks"))
 	google := c.GoogleClientID != "" && c.GoogleClientSecret != ""
@@ -188,4 +200,10 @@ func dataKey(c Config) ([]byte, error) {
 		return nil, err
 	}
 	return key, os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"), 0o600)
+}
+
+// Admin says whether an email address belongs to someone who may open the admin dashboard.
+func (c Config) Admin(email string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	return email != "" && slices.Contains(c.AdminEmails, email)
 }
