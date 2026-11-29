@@ -75,6 +75,7 @@ export interface DeckView {
 export interface MixerView {
   decks: [DeckView, DeckView]; cross: number; busy: boolean; note: string; paused: boolean;
   transitioning: boolean; // a transition is scheduled or under way
+  locked: boolean; // the browser is holding the sound back until the page is clicked
   liveTrackId: string | null; liveTrack: LibraryTrack | null; live: DeckView | null;
 }
 
@@ -159,6 +160,7 @@ export class Mixer {
   audio(): AudioContext {
     if (!this.ctx) {
       const ctx = (this.ctx = new AudioContext());
+      ctx.onstatechange = () => this.publish();
       this.master = ctx.createGain();
       const limiter = ctx.createDynamicsCompressor(); // catches the peaks when two tracks overlap
       limiter.threshold.value = -3;
@@ -194,6 +196,15 @@ export class Mixer {
     if (this.ctx.state === "suspended" && !this.paused) void this.ctx.resume();
     return this.ctx;
   }
+  /**
+   * Let the sound out. A browser will not play anything on a page nobody has clicked yet, which is
+   * what happens when someone signs in and lands in a session that is already running. Call this
+   * from any click or key press.
+   */
+  wake() {
+    if (this.ctx && this.ctx.state === "suspended" && !this.paused) void this.ctx.resume();
+  }
+
   /** The spectrum of what is being heard right now, or null before the first click has started the audio. */
   listen(): AnalyserNode | null { return this.paused ? null : this.analyser; }
 
@@ -650,6 +661,7 @@ export class Mixer {
     const decks: [DeckView, DeckView] = [deckView(this.decks[0]), deckView(this.decks[1])];
     return { decks, cross: this.ctx ? this.crossNow() : this.cross, busy: this.busy, note: this.note, paused: this.paused,
       transitioning: this.fade != null,
+      locked: this.ctx != null && this.ctx.state === "suspended" && !this.paused,
       liveTrackId: live?.track?.id ?? null, liveTrack: live?.track ?? null, live: live ? decks[live.i] : null };
   }
 
