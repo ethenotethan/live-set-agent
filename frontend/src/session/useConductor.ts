@@ -67,6 +67,7 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
     let asking = false;
     let lastAsk = 0;
     let nothingNew = ""; // why the server has no new track, when it has none
+    let waitingSince = 0; // when a track was first wanted and none was ready, in ms; 0 while not waiting
     const playedHere: string[] = [];
 
     const look = async () => {
@@ -151,14 +152,20 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
       // A skip is acted on at once, but not while a transition is already scheduled or under way.
       const skipping = skipNow.current && !view.transitioning && !view.busy;
       const wanted = skipping || mixer.wantsNext();
+      if (!wanted) waitingSince = 0;
+      else if (!waitingSince) waitingSince = Date.now();
+      // A new track can take minutes to make. The music does not wait in silence for it: after a
+      // few seconds with nothing playing, or a little longer when the playing track is running out,
+      // the library fills in, and the new track comes in after that.
+      const overdue = wanted && Date.now() - waitingSince >= (view.liveTrackId ? 12_000 : 6_000);
       if (wanted && queued) {
         const track = queued;
-        [queued, skipNow.current] = [null, false];
+        [queued, skipNow.current, waitingSince] = [null, false, 0];
         void bringIn(track, skipping);
-      } else if (wanted && (nothingNew || latest.current.choices.personal)) {
-        // Nothing new can be made, or a personal song is still being written: rather than fall
-        // silent, replay what the library holds, the track played longest ago.
-        const live = mixer.snapshot().liveTrackId;
+      } else if (wanted && (nothingNew || latest.current.choices.personal || overdue)) {
+        // Nothing new can be made, or it is still being made: rather than fall silent, replay
+        // what the library holds, the track played longest ago.
+        const live = view.liveTrackId;
         // Keep to the kind of music the listener asked for when the library has any of it.
         const asked = latest.current.choices.genre;
         const others = latest.current.library.filter((track) => track.id !== live);
@@ -167,7 +174,9 @@ export function useConductor(set: SetInfo | null, tracker: Tracker, library: Lib
         skipNow.current = false;
         if (again) {
           const short = asked && !ofKind.length ? ` Nothing in the library is ${asked} yet.` : "";
-          setStatus(`${nothingNew || "Your song is still being written."}${short} Replaying "${again.title}" meanwhile.`);
+          const why = nothingNew || (latest.current.choices.personal ? "Your song is still being written." : "The next new track is still being made.");
+          setStatus(`${why}${short} Playing "${again.title}" meanwhile.`);
+          waitingSince = 0;
           void bringIn(again);
         } else if (nothingNew) {
           setStatus(nothingNew);

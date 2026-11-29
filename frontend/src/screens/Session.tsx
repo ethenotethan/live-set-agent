@@ -70,6 +70,13 @@ export function Session({ set, current, config, prefs, onPrefs }: {
   });
   const view = useSyncExternalStore(mixer.subscribe, mixer.snapshot);
   const elapsed = useElapsed(set.started_at);
+  // Any click or key press lets the sound out, if the browser was holding it back.
+  useEffect(() => {
+    const wake = () => mixer.wake();
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
+    return () => { window.removeEventListener("pointerdown", wake); window.removeEventListener("keydown", wake); };
+  }, []);
 
   const track = view.liveTrack;
   const deck = view.live;
@@ -110,6 +117,7 @@ export function Session({ set, current, config, prefs, onPrefs }: {
           <div className="meta">
             {track ? [track.style, deck?.bpm ? `${deck.bpm.toFixed(0)} BPM` : "", track.key].filter(Boolean).join(" · ") : conductor.status}
           </div>
+          {view.locked && <button className="primary wake" onClick={() => mixer.wake()}>Tap to start the music</button>}
           <Visuals track={track} second={prefs.cameraOn ? tracker.latest : null} resting={!deck?.playing || view.paused} />
           <div className="scrub" role="progressbar" aria-label="Track position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={deck?.duration ? Math.round((deck.position / deck.duration) * 100) : 0}>
             <i style={{ width: `${deck?.duration ? (deck.position / deck.duration) * 100 : 0}%` }} />
